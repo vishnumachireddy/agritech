@@ -5,7 +5,8 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const WEATHER_API_KEY = "c2520c02b4a606631e800dd742bab498";
+// Read API key from Supabase Edge Function secrets (never hardcode keys in source)
+const getWeatherApiKey = () => Deno.env.get("WEATHER_API_KEY");
 
 function owmToMeteoCode(id: number) {
   if (id >= 200 && id < 300) return 95; // Thunderstorm
@@ -32,6 +33,14 @@ serve(async (req) => {
   }
 
   try {
+    const WEATHER_API_KEY = getWeatherApiKey();
+    if (!WEATHER_API_KEY) {
+      return new Response(
+        JSON.stringify({ error: "WEATHER_API_KEY secret is not configured in Supabase Edge Function" }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     const { region } = await req.json();
     if (!region) {
       return new Response(JSON.stringify({ error: "Region is required" }), {
