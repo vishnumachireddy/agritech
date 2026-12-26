@@ -8,6 +8,8 @@
 
 import { API_BASE } from "@/config";
 import { contextService } from "@/services/voice/ContextService";
+import { screenActionAgent, type UIAction } from "@/services/voice/ScreenActionAgent";
+import { screenCaptureService } from "@/services/voice/ScreenCaptureService";
 import {
   fetchLiveWeather,
   getLastLocationIfFresh,
@@ -37,7 +39,8 @@ export interface PendingAction {
     | "cancel_booking"
     | "update_order_status"
     | "place_order"
-    | "cancel_order";
+    | "cancel_order"
+    | "ui_click";
   category: "consequential";
   payload: any;
   summaryEn: string;
@@ -1147,17 +1150,34 @@ export class ActionRegistry {
   }
 
   /**
-   * Calls backend /api/voice/assist (Groq) strictly grounded in live screen context & conversation history.
+   * Calls backend /api/voice/assist (Groq) strictly grounded in live screen context,
+   * indexed interactive DOM controls, conversation history, and optional screen-share frame.
+   * Returns both the natural answer AND optional executable UI actions.
    */
   public async askGroundedAssistant(params: {
     question: string;
     language: "en" | "te";
     currentPath: string;
     conversationHistory: { role: "user" | "assistant"; text: string }[];
-  }): Promise<ActionResult> {
-    const screenContext = contextService.buildLiveContextSnippet(params.currentPath);
+  }): Promise<ActionResult & { uiActions?: UIAction[]; visionUsed?: boolean }> {
+    const snap = screenActionAgent.extractInteractiveSnapshot();
+    const baseContext = contextService.buildLiveContextSnippet(params.currentPath);
+    const screenContext = [
+      baseContext,
+      snap.kpiSummary.length ? `Visible KPI cards:\n${snap.kpiSummary.join("\n")}` : "",
+      snap.activeFilters.length ? `Active UI filters/tabs: ${snap.activeFilters.join(", ")}` : "",
+      snap.visibleText ? `Live rendered page text:\n${snap.visibleText}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    // Capture a live screen frame ONLY if user explicitly enabled screen sharing
+    const screenImageBase64 = screenCaptureService.getState().active
+      ? await screenCaptureService.captureFrameBase64(1024, 0.55)
+      : null;
+
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 9000);
+    const timeoutId = setTimeout(() => controller.abort(), 14000);
 
     try {
       const res = await fetch(`${API_BASE}/voice/assist`, {
@@ -1168,7 +1188,9 @@ export class ActionRegistry {
           language: params.language,
           current_path: params.currentPath,
           screen_context: screenContext,
+          interactive_elements: snap.manifest,
           conversation_history: params.conversationHistory.slice(-6),
+          ...(screenImageBase64 ? { screen_image_base64: screenImageBase64 } : {}),
         }),
         signal: controller.signal,
       });
@@ -1177,24 +1199,26 @@ export class ActionRegistry {
       if (res.ok) {
         const data = await res.json();
         const reply = String(data?.reply || "").trim();
+        const actions: UIAction[] = Array.isArray(data?.actions) ? data.actions : [];
         if (reply) {
           return {
             success: true,
             messageEn: reply,
             messageTe: reply,
             data,
+            uiActions: actions,
+            visionUsed: Boolean(data?.vision_used),
           };
         }
       }
 
-      // Honest message when AI key isn't configured (503) or backend fails — NO generic fabricated advice!
       if (res.status === 503) {
         return {
           success: false,
           messageEn:
-            "The AI reasoning service is not configured on this server (missing GROQ_API_KEY). Live screen reading, navigation, weather, prices, bookings, and orders still work directly.",
+            "The AI reasoning service is not configured on this server (missing GROQ_API_KEY). Live screen reading, filter/button clicking, navigation, weather, prices, bookings, and orders still work directly.",
           messageTe:
-            "ఈ సర్వర్‌లో AI సేవ (GROQ_API_KEY) కాన్ఫిగర్ చేయబడలేదు. కానీ స్క్రీన్ చదవడం, నావిగేషన్, వాతావరణం, ధరలు, బుకింగ్‌లు మరియు ఆర్డర్లు నేరుగా పనిచేస్తాయి.",
+            "ఈ సర్వర్‌లో AI సేవ (GROQ_API_KEY) కాన్ఫిగర్ చేయబడలేదు. కానీ స్క్రీన్ చదవడం, బటన్/ఫిల్టర్ క్లిక్ చేయడం, నావిగేషన్, వాతావరణం, ధరలు, బుకింగ్‌లు మరియు ఆర్డర్లు నేరుగా పనిచేస్తాయి.",
         };
       }
       throw new Error(`HTTP ${res.status}`);
@@ -1204,9 +1228,9 @@ export class ActionRegistry {
       return {
         success: false,
         messageEn:
-          "I couldn't reach the AI assistant right now to answer that open-ended question. Ask me to read this screen, check weather/prices/bookings/orders, or navigate to a module.",
+          "I couldn't reach the AI assistant right now to answer that open-ended question. Ask me to read this screen, click a filter/button, check weather/prices/bookings/orders, or navigate to a module.",
         messageTe:
-          "ప్రస్తుతం AI సర్వర్ అందుబాటులో లేదు. ఈ స్క్రీన్ వివరాలు చదవమని, వాతావరణం/ధరలు/బుకింగ్‌లు/ఆర్డర్లు చెప్పమని లేదా వేరే పేజీ తెరవమని అడగండి.",
+          "ప్రస్తుతం AI సర్వర్ అందుబాటులో లేదు. ఈ స్క్రీన్ వివరాలు చదవమని, ఫిల్టర్/బటన్ నొక్కమని, వాతావరణం/ధరలు/బుకింగ్‌లు/ఆర్డర్లు చెప్పమని లేదా వేరే పేజీ తెరవమని అడగండి.",
       };
     }
   }

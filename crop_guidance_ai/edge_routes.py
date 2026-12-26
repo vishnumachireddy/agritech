@@ -6,6 +6,8 @@ import os
 from groq import Groq
 from typing import Optional
 import datetime
+import json
+import re
 import uuid
 from email_service import send_weather_alert_email
 from cache_service import cache_service
@@ -916,15 +918,54 @@ class VoiceAssistRequest(BaseModel):
     question: str
     language: str = "en"
     screen_context: Optional[str] = ""
+    interactive_elements: Optional[str] = ""
     current_path: Optional[str] = ""
     conversation_history: Optional[list] = None
+    screen_image_base64: Optional[str] = None
+
+
+_UNSAFE_ACTION_RE = re.compile(
+    r"\b(cancel\s+request|cancel\s+booking|cancel\s+order|delete|remove|reject|confirm\s*&\s*submit|submit\s+booking|place\s+order|logout|log\s*out|sign\s*out|pay\s+now|mark\s+spraying\s+completed)\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_voice_agent_json(raw_text: str) -> dict:
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.DOTALL).strip()
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict) and isinstance(parsed.get("reply"), str):
+            raw_actions = parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
+            safe_actions = []
+            for act in raw_actions[:4]:
+                if not isinstance(act, dict):
+                    continue
+                act_type = str(act.get("type", "")).strip().lower()
+                if act_type not in {"click", "open_dropdown", "select_option", "type_input", "clear_input", "scroll", "navigate"}:
+                    continue
+                label = str(act.get("label") or act.get("target") or "")
+                needs_confirm = bool(act.get("requires_confirmation")) or bool(_UNSAFE_ACTION_RE.search(label))
+                safe_actions.append({
+                    "type": act_type,
+                    "target": str(act.get("target") or ""),
+                    "label": label,
+                    "value": str(act.get("value") or ""),
+                    "requiresConfirmation": needs_confirm,
+                })
+            return {"reply": parsed["reply"].strip(), "actions": safe_actions}
+    except Exception:
+        pass
+    return {"reply": cleaned, "actions": []}
 
 
 @weather_router.post("/api/voice/assist")
 async def voice_assist(req: VoiceAssistRequest):
     """
-    Grounded multilingual (Telugu / English / Tenglish) voice assistant endpoint.
-    Strictly uses provided live screen_context; never fabricates numbers, records, or bookings.
+    Dynamic screen-reading & UI-acting voice assistant endpoint (Telugu / English / Tenglish).
+    Returns grounded live answers AND optional executable UI actions referencing real DOM controls.
+    Supports optional user-shared screen frame via vision model with clean text fallback.
     """
     groq_api = os.getenv("GROQ_API_KEY")
     if not groq_api:
@@ -933,20 +974,25 @@ async def voice_assist(req: VoiceAssistRequest):
     lang = "te" if req.language == "te" else "en"
     lang_instruction = (
         "Respond naturally in clear spoken Telugu (not literal word-for-word translation). "
-        "Keep English product/technical names only where natural."
+        "Keep English product/status names only where natural."
         if lang == "te"
-        else "Respond naturally in concise spoken English (under 75 words unless the user asks for a full list)."
+        else "Respond naturally in concise spoken English (cite EVERY exact number, ID, crop, price, status, or reason relevant to the question)."
     )
 
     system_prompt = (
-        "You are AgroSmart AI's voice assistant inside a live farming web application.\n"
+        "You are AgroSmart AI's LIVE screen-reading & UI-operating voice agent inside a live farming web app.\n"
         f"{lang_instruction}\n"
-        "STRICT GROUNDING RULES:\n"
-        "- Only cite crops, prices, drones, bookings, rejection reasons, orders, weather values, "
-        "and scan diagnoses that appear in LIVE SCREEN CONTEXT below.\n"
-        "- Never invent, estimate, or alter temperatures, prices, confidence scores, IDs, or rejection reasons.\n"
-        "- If requested live data is missing from LIVE SCREEN CONTEXT, honestly state that it could not be retrieved.\n"
-        "- Never claim you submitted a booking, placed an order, or cancelled a record — mutations only happen through confirmed actions."
+        "You can BOTH answer questions from LIVE SCREEN CONTEXT AND execute UI actions on INTERACTIVE CONTROLS.\n"
+        "STRICT RULES:\n"
+        "1. NEVER invent, guess, or alter numbers, bookings, crops, prices, IDs, weather values, or rejection reasons.\n"
+        "2. ALWAYS prioritize the CURRENT ROUTE's live data! For example, on /farmer/spray-booking/history, "
+        "'how many pending' or 'how many pending errors' refers to PENDING SPRAY BOOKINGS on screen, NOT marketplace orders!\n"
+        "3. If the user asks to click a button/filter/tab, open a dropdown/options bar, select an option, search/type, or scroll, "
+        "include the exact matching control ref (like 'e5') in `actions`.\n"
+        "4. For destructive/financial/submission buttons (Cancel request, Reject, Submit, Delete, Logout, Place Order), "
+        "set `requires_confirmation`: true.\n"
+        "5. Output ONLY valid JSON: "
+        '{"reply":"...","actions":[{"type":"click|open_dropdown|select_option|type_input|clear_input|scroll|navigate","target":"e5","label":"Pending","value":"","requires_confirmation":false}]}'
     )
 
     messages = [{"role": "system", "content": system_prompt}]
@@ -955,15 +1001,54 @@ async def voice_assist(req: VoiceAssistRequest):
             if isinstance(turn, dict) and turn.get("role") in ("user", "assistant") and turn.get("text"):
                 messages.append({"role": turn["role"], "content": str(turn["text"])[:400]})
 
-    context_block = (req.screen_context or "").strip()[:3500]
-    user_content = (
+    context_block = (req.screen_context or "").strip()[:4500]
+    controls_block = (req.interactive_elements or "").strip()[:3000]
+    text_prompt = (
         f"CURRENT ROUTE: {req.current_path or 'unknown'}\n"
         f"LIVE SCREEN CONTEXT:\n{context_block or '(No live context captured)'}\n\n"
-        f"USER QUESTION: {req.question.strip()[:600]}"
+        f"INTERACTIVE CONTROLS ON SCREEN:\n{controls_block or '(None indexed)'}\n\n"
+        f"USER QUESTION / COMMAND: {req.question.strip()[:600]}\n\n"
+        "Return strict JSON with `reply` and `actions`."
     )
-    messages.append({"role": "user", "content": user_content})
 
     client = Groq(api_key=groq_api)
+
+    # Optional vision pass ONLY if user explicitly enabled screen sharing
+    has_image = bool(req.screen_image_base64 and len(req.screen_image_base64) > 100)
+    if has_image:
+        vision_messages = messages + [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": text_prompt},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{req.screen_image_base64}"}},
+            ],
+        }]
+        async with GROQ_SEMAPHORE:
+            try:
+                def do_vision_chat():
+                    return client.chat.completions.create(
+                        messages=vision_messages,
+                        model="meta-llama/llama-4-scout-17b-16e-instruct",
+                        max_tokens=550,
+                        temperature=0.1,
+                    )
+                resp = await asyncio.to_thread(do_vision_chat)
+                raw = (resp.choices[0].message.content or "").strip()
+                if raw:
+                    parsed = _parse_voice_agent_json(raw)
+                    if parsed["reply"]:
+                        return {
+                            "reply": parsed["reply"],
+                            "actions": parsed["actions"],
+                            "language": lang,
+                            "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+                            "grounded": True,
+                            "vision_used": True,
+                        }
+            except Exception as e:
+                print(f"Voice assist vision fallback to text: {e}")
+
+    messages.append({"role": "user", "content": text_prompt})
     candidate_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     async with GROQ_SEMAPHORE:
         for model_name in candidate_models:
@@ -972,13 +1057,22 @@ async def voice_assist(req: VoiceAssistRequest):
                     return client.chat.completions.create(
                         messages=messages,
                         model=model_name,
-                        max_tokens=400,
-                        temperature=0.2,
+                        max_tokens=550,
+                        temperature=0.1,
                     )
                 resp = await asyncio.to_thread(do_voice_chat)
-                answer = (resp.choices[0].message.content or "").strip()
-                if answer:
-                    return {"reply": answer, "language": lang, "model": model_name, "grounded": bool(context_block)}
+                raw = (resp.choices[0].message.content or "").strip()
+                if raw:
+                    parsed = _parse_voice_agent_json(raw)
+                    if parsed["reply"]:
+                        return {
+                            "reply": parsed["reply"],
+                            "actions": parsed["actions"],
+                            "language": lang,
+                            "model": model_name,
+                            "grounded": bool(context_block or controls_block),
+                            "vision_used": False,
+                        }
             except Exception as e:
                 print(f"Voice assist exception with {model_name}: {e}")
 

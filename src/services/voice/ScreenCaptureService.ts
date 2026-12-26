@@ -86,6 +86,45 @@ export class ScreenCaptureService {
     this.startedAt = null;
     this.emit();
   }
+
+  /**
+   * Captures a single JPEG frame from the user-approved screen share stream (in-memory only).
+   * Returns null if screen sharing is inactive or unavailable.
+   */
+  public async captureFrameBase64(maxWidth = 1024, quality = 0.6): Promise<string | null> {
+    const track = this.stream?.getVideoTracks()?.[0];
+    if (!this.stream || !track || track.readyState !== "live" || typeof document === "undefined") {
+      return null;
+    }
+    try {
+      const video = document.createElement("video");
+      video.srcObject = this.stream;
+      video.muted = true;
+      video.playsInline = true;
+      await video.play();
+      if (!video.videoWidth || !video.videoHeight) {
+        video.srcObject = null;
+        return null;
+      }
+      const scale = video.videoWidth > maxWidth ? maxWidth / video.videoWidth : 1;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        video.srcObject = null;
+        return null;
+      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      video.pause();
+      video.srcObject = null;
+      const commaIdx = dataUrl.indexOf(",");
+      return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : null;
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const screenCaptureService = new ScreenCaptureService();

@@ -6,6 +6,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useVoiceAssistant } from "@/context/VoiceAssistantContext";
 import { speechSynthesisService } from "@/services/voice/SpeechSynthesisService";
+import { contextService } from "@/services/voice/ContextService";
 import { AgriLoader } from "@/components/ui/agri-loader";
 import { useLanguage } from "@/hooks/useLanguage";
 import {
@@ -150,10 +151,10 @@ export const FloatingVoiceAssistant: React.FC = () => {
         ]
     : isDroneRoute
     ? [
+        { label: "Pending Count", query: "How many pending?", icon: Clock },
+        { label: "Filter Completed", query: "Select Completed", icon: CheckCircle2 },
         { label: "Read Screen", query: "What is displayed on this page?", icon: HelpCircle },
         { label: "All Drones", query: "Show all available drones", icon: Plane },
-        { label: "Rejected Reasons", query: "Read all rejected drone requests and reasons", icon: AlertTriangle },
-        { label: "Booking History", query: "Open booking history", icon: Clock },
       ]
     : isMarketRoute
     ? [
@@ -298,6 +299,18 @@ export const FloatingVoiceAssistant: React.FC = () => {
             </div>
           </div>
 
+          {/* Live Active Screen Context Indicator */}
+          <div className="px-3 py-1 bg-muted/60 border-b border-border/70 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+            <span className="truncate font-medium">
+              {contextService.getLiveStatusBadge(location.pathname, language)}
+            </span>
+            {screenCaptureState.active && (
+              <span className="shrink-0 font-semibold text-emerald-600 dark:text-emerald-400">
+                Vision ON
+              </span>
+            )}
+          </div>
+
           {/* Explicit Screen Share Status Bar */}
           {screenCaptureState.active && (
             <div className="px-3 py-1.5 bg-emerald-500/10 border-b border-emerald-500/20 flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300">
@@ -327,6 +340,26 @@ export const FloatingVoiceAssistant: React.FC = () => {
                   }`}
                 >
                   <p className="whitespace-pre-wrap leading-relaxed">{item.text}</p>
+
+                  {Array.isArray(item.executedActions) && item.executedActions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {item.executedActions.map((act, idx) => (
+                        <Badge
+                          key={idx}
+                          variant="outline"
+                          className="text-[10px] py-0 px-1.5 bg-background/80 text-primary border-primary/30"
+                        >
+                          ✓ {act}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                  {item.visionUsed && (
+                    <span className="mt-1 inline-block text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
+                      Read via live screen vision
+                    </span>
+                  )}
 
                   {/* Orders List (Complete scrollable list — never truncated to 4) */}
                   {item.cardType === "orders_list" && Array.isArray(item.cardData) && item.cardData.length > 0 && (

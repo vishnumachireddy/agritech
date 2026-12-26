@@ -12,6 +12,7 @@ import { findRouteByQuery } from "./RouteRegistry";
 import { actionRegistry, PendingAction, VoiceCardType } from "./ActionRegistry";
 import { contextService } from "./ContextService";
 import { conversationState } from "./ConversationState";
+import { screenActionAgent, type UIAction } from "./ScreenActionAgent";
 import {
   detectLanguage,
   detectLanguageSwitchCommand,
@@ -54,6 +55,7 @@ export type IntentType =
   | "initiate_cancel_booking"
   | "initiate_place_order"
   | "initiate_status_update"
+  | "ui_action"
   | "confirm_action"
   | "cancel_action"
   | "general_agricultural_query";
@@ -68,6 +70,8 @@ export interface ResolvedIntent {
   executedData?: any;
   cardType?: VoiceCardType;
   cardData?: any;
+  uiActions?: UIAction[];
+  visionUsed?: boolean;
 }
 
 export interface ResolveContext {
@@ -469,6 +473,133 @@ export class IntentResolver {
       };
     }
 
+    // 5b. Direct Human-Like UI Automation (scroll, search/type, clear, open dropdowns, click buttons/tabs/filters)
+    if (
+      /\b(scroll down|scroll up|scroll to top|scroll to bottom|scroll top|scroll bottom)\b/.test(lower) ||
+      /కిందికి స్క్రోల్|పైకి స్క్రోల్/.test(text)
+    ) {
+      const dir = lower.includes("top")
+        ? "top"
+        : lower.includes("bottom")
+        ? "bottom"
+        : lower.includes("up") || text.includes("పైకి")
+        ? "up"
+        : "down";
+      return {
+        type: "ui_action",
+        effectiveLanguage: lang,
+        spokenResponseEn: `Scrolling ${dir}.`,
+        spokenResponseTe: `${dir} స్క్రోల్ చేస్తున్నాను.`,
+        uiActions: [{ type: "scroll", value: dir }],
+      };
+    }
+
+    if (
+      /\b(clear search|reset search|clear filter)\b/.test(lower) ||
+      /సెర్చ్ క్లియర్/.test(text)
+    ) {
+      return {
+        type: "ui_action",
+        effectiveLanguage: lang,
+        spokenResponseEn: "Clearing search input.",
+        spokenResponseTe: "సెర్చ్ బాక్స్ ఖాళీ చేస్తున్నాను.",
+        uiActions: [{ type: "clear_input", target: "search" }],
+      };
+    }
+
+    // Search / type into input fields
+    const typeInMatch = text.match(/^(?:type|enter|fill|write)\s+["']?(.+?)["']?\s+(?:in|into|on)\s+(?:the\s+)?(.+?)$/i);
+    if (typeInMatch) {
+      const val = typeInMatch[1].trim();
+      const field = typeInMatch[2].trim();
+      return {
+        type: "ui_action",
+        effectiveLanguage: lang,
+        spokenResponseEn: `Typing "${val}" into ${field}.`,
+        spokenResponseTe: `${field} లో "${val}" నమోదు చేస్తున్నాను.`,
+        uiActions: [{ type: "type_input", target: field, value: val }],
+      };
+    }
+
+    const searchMatch = text.match(/^(?:search(?:\s+for)?|find)\s+["']?([^"']+?)["']?$/i);
+    if (
+      searchMatch &&
+      !/\b(farmers?|buyers?|drones?|schemes?)\b/i.test(searchMatch[1])
+    ) {
+      const q = searchMatch[1].trim();
+      return {
+        type: "ui_action",
+        effectiveLanguage: lang,
+        spokenResponseEn: `Searching "${q}" on this page.`,
+        spokenResponseTe: `ఈ పేజీలో "${q}" కోసం వెతుకుతున్నాను.`,
+        uiActions: [{ type: "type_input", target: "search", value: q, submit: false }],
+      };
+    }
+
+    // Open dropdowns / option bars
+    const openDropMatch = text.match(
+      /^(?:open|show)\s+(?:the\s+)?(?:(.+?)\s+)?(?:dropdown|options?|option bar|menu|select)(?:\s+bar)?$/i
+    );
+    if (openDropMatch || lower.includes("ఆప్షన్లు చూపించు") || lower.includes("డ్రాప్‌డౌన్ తెరువు")) {
+      const target = openDropMatch?.[1]?.trim() || "";
+      return {
+        type: "ui_action",
+        effectiveLanguage: lang,
+        spokenResponseEn: target ? `Opening ${target} dropdown.` : "Opening dropdown options.",
+        spokenResponseTe: target ? `${target} డ్రాప్‌డౌన్ తెరుస్తున్నాను.` : "ఆప్షన్లు తెరుస్తున్నాను.",
+        uiActions: [{ type: "open_dropdown", target }],
+      };
+    }
+
+    // Click / select / press / tap / filter by any visible button, tab, filter chip, or option
+    const uiClickMatch = text.match(
+      /^(?:click|tap|press|hit|select|choose|filter(?:\s+by)?|switch\s+to(?:\s+tab)?)\s+(?:the\s+|on\s+)?["']?(.+?)["']?(?:\s+(?:button|tab|filter|chip|option|link))?$/i
+    );
+    const isTeluguClick = /(?:నొక్కు|ఎంచుకో|క్లిక్ చేయి|ఫిల్టర్ చేయి)$/.test(text);
+    const isOrdinalDroneSelect = parseOrdinal(text) !== null && /drone|operator|spray/i.test(lower);
+    if ((uiClickMatch || isTeluguClick) && !isOrdinalDroneSelect && !/\b(telugu|english)\b/i.test(lower)) {
+      const rawTarget = uiClickMatch
+        ? uiClickMatch[1].trim()
+        : text.replace(/(?:నొక్కు|ఎంచుకో|క్లిక్ చేయి|ఫిల్టర్ చేయి)$/, "").trim();
+
+      if (rawTarget && rawTarget.length <= 45) {
+        const hit = screenActionAgent.resolveElement(rawTarget);
+        if (hit) {
+          if (hit.info.requiresConfirmation) {
+            const pending: PendingAction = {
+              id: `ui_confirm_${Date.now()}`,
+              actionType: "ui_click",
+              category: "consequential",
+              payload: { target: hit.info.ref, label: hit.info.label },
+              summaryEn: `Confirm clicking "${hit.info.label}"?`,
+              summaryTe: `"${hit.info.label}" బటన్ నొక్కడానికి ఖరారు చేయమంటారా?`,
+              createdAt: Date.now(),
+              expiresAt: Date.now() + 60000,
+            };
+            return {
+              type: "ui_action",
+              effectiveLanguage: lang,
+              spokenResponseEn: pending.summaryEn,
+              spokenResponseTe: pending.summaryTe,
+              pendingAction: pending,
+            };
+          }
+
+          return {
+            type: "ui_action",
+            effectiveLanguage: lang,
+            spokenResponseEn: `Selecting "${hit.info.label}".`,
+            spokenResponseTe: `"${hit.info.label}" ఎంచుకుంటున్నాను.`,
+            uiActions: [
+              hit.info.kind === "combobox" || hit.info.kind === "select"
+                ? { type: "open_dropdown", target: hit.info.ref, label: hit.info.label }
+                : { type: "click", target: hit.info.ref, label: hit.info.label },
+            ],
+          };
+        }
+      }
+    }
+
     // 6. Live Screen Reading / Explain current page
     if (
       lower.includes("explain this page") ||
@@ -836,13 +967,134 @@ export class IntentResolver {
       }
     }
 
-    // 15. Rejected Orders
+    // 15. PAGE-FIRST Status Count Queries (fixes "how many pending" returning orders while on Drone Booking History!)
+    const isStatusCountQuery =
+      /\b(how many|count|total|pending|active|completed|accepted|scheduled|in progress|rejected|cancelled|canceled)\b/i.test(lower) ||
+      /(ఎన్ని|పెండింగ్|యాక్టివ్|పూర్తయిన|తిరస్కరించిన|మొత్తం)/.test(text);
+    const explicitlySaysOrders = /\border(s)?\b/i.test(lower) || /ఆర్డర్/.test(text);
+    const explicitlySaysBookings =
+      /\b(booking|bookings|drone|drones|spray|sprayer|request|requests)\b/i.test(lower) ||
+      /(బుకింగ్|డ్రోన్|స్ప్రే)/.test(text);
+    const onSprayRoute =
+      context.currentPath.includes("spray-booking") || context.currentPath.includes("provider/spray");
+
+    if (isStatusCountQuery && (onSprayRoute || explicitlySaysBookings) && !explicitlySaysOrders && !/\b(crop|crops|price|prices|weather|rain|scheme|schemes)\b/i.test(lower)) {
+      const wantListDronesCheck =
+        /\b(available|list|compare)\b/i.test(lower) && /\b(drone|drones|operator|operators)\b/i.test(lower) && !/\b(booking|pending|active|completed|rejected|accepted|scheduled)\b/i.test(lower);
+      if (!wantListDronesCheck) {
+        conversationState.lastSubject = "bookings";
+        const bData = await actionRegistry.fetchDroneBookingsData(context.userId, context.userRole);
+        const bookings = bData.bookings || [];
+        const byStatus = (st: string) =>
+          bookings.filter((b: any) => String(b.status || "").toUpperCase() === st);
+        const formatItems = (arr: any[]) =>
+          arr
+            .map((b: any) => {
+              const reason = b.rejection_reason || b.cancellation_reason;
+              return `${b.crop || "Crop"} (${b.booking_id || b.id}${b.field_area ? `, ${b.field_area} ac` : ""}${b.estimated_cost ? `, ₹${b.estimated_cost}` : ""}${b.provider_name ? `, ${b.provider_name}` : ""}${reason ? `, reason: ${reason}` : ""})`;
+            })
+            .join("; ");
+
+        if (bData.error && bookings.length === 0) {
+          return {
+            type: "query_bookings",
+            effectiveLanguage: lang,
+            spokenResponseEn: `Could not read spray bookings (${bData.error}).`,
+            spokenResponseTe: `స్ప్రే బుకింగ్స్ చదవలేకపోయాను (${bData.error}).`,
+          };
+        }
+
+        if (/\bpending\b/i.test(lower) || text.includes("పెండింగ్")) {
+          const pend = byStatus("PENDING");
+          return {
+            type: "query_bookings",
+            effectiveLanguage: lang,
+            spokenResponseEn:
+              pend.length === 0
+                ? `You have 0 pending spray bookings out of ${bookings.length} total bookings on this page.`
+                : `You have ${pend.length} pending spray booking${pend.length > 1 ? "s" : ""} out of ${bookings.length} total: ${formatItems(pend)}.`,
+            spokenResponseTe:
+              pend.length === 0
+                ? `మొత్తం ${bookings.length} స్ప్రే బుకింగ్‌లలో పెండింగ్‌లో ఉన్నవి ఏవీ లేవు.`
+                : `మొత్తం ${bookings.length} బుకింగ్‌లలో ${pend.length} పెండింగ్‌లో ఉన్నాయి: ${formatItems(pend)}.`,
+            cardType: "bookings_list",
+            cardData: pend,
+          };
+        }
+        if (/\b(reject|rejected|cancel|cancelled|canceled)\b/i.test(lower) || text.includes("తిరస్కరించిన")) {
+          const rej = bData.rejectedList;
+          return {
+            type: "query_bookings_rejected",
+            effectiveLanguage: lang,
+            spokenResponseEn:
+              rej.length === 0
+                ? `You have 0 rejected or cancelled spray bookings out of ${bookings.length} total.`
+                : `You have ${rej.length} rejected/cancelled spray booking${rej.length > 1 ? "s" : ""} out of ${bookings.length} total: ${formatItems(rej)}.`,
+            spokenResponseTe:
+              rej.length === 0
+                ? `మొత్తం ${bookings.length} బుకింగ్‌లలో తిరస్కరించినవి ఏవీ లేవు.`
+                : `మొత్తం ${bookings.length} బుకింగ్‌లలో ${rej.length} తిరస్కరించినవి/రద్దయినవి: ${formatItems(rej)}.`,
+            cardType: "bookings_list",
+            cardData: rej,
+          };
+        }
+        if (/\bcompleted?\b/i.test(lower) || text.includes("పూర్తయిన")) {
+          const comp = byStatus("COMPLETED");
+          return {
+            type: "query_bookings",
+            effectiveLanguage: lang,
+            spokenResponseEn:
+              comp.length === 0
+                ? `You have 0 completed spray bookings out of ${bookings.length} total.`
+                : `You have ${comp.length} completed spray booking${comp.length > 1 ? "s" : ""} out of ${bookings.length} total: ${formatItems(comp)}.`,
+            spokenResponseTe: `మొత్తం ${bookings.length} బుకింగ్‌లలో ${comp.length} పూర్తయ్యాయి.`,
+            cardType: "bookings_list",
+            cardData: comp,
+          };
+        }
+        if (/\baccepted\b/i.test(lower)) {
+          const acc = byStatus("ACCEPTED");
+          return {
+            type: "query_bookings",
+            effectiveLanguage: lang,
+            spokenResponseEn: `You have ${acc.length} accepted spray booking${acc.length !== 1 ? "s" : ""} out of ${bookings.length} total${acc.length ? `: ${formatItems(acc)}` : ""}.`,
+            spokenResponseTe: `మొత్తం ${bookings.length} బుకింగ్‌లలో ${acc.length} ఆమోదించబడ్డాయి.`,
+            cardType: "bookings_list",
+            cardData: acc,
+          };
+        }
+        if (/\bscheduled\b/i.test(lower)) {
+          const sch = byStatus("SCHEDULED");
+          return {
+            type: "query_bookings",
+            effectiveLanguage: lang,
+            spokenResponseEn: `You have ${sch.length} scheduled spray booking${sch.length !== 1 ? "s" : ""} out of ${bookings.length} total${sch.length ? `: ${formatItems(sch)}` : ""}.`,
+            spokenResponseTe: `మొత్తం ${bookings.length} బుకింగ్‌లలో ${sch.length} షెడ్యూల్ చేయబడ్డాయి.`,
+            cardType: "bookings_list",
+            cardData: sch,
+          };
+        }
+        if (/\bactive\b/i.test(lower) || /\bin progress\b/i.test(lower) || /\btotal\b/i.test(lower) || /\bhow many\b/i.test(lower)) {
+          return {
+            type: "query_bookings",
+            effectiveLanguage: lang,
+            spokenResponseEn: `On Drone & Spray Booking: ${bookings.length} total bookings — ${bData.pending} pending, ${bData.active} active, ${bData.completed} completed, ${bData.rejected} rejected/cancelled.`,
+            spokenResponseTe: `డ్రోన్ & స్ప్రే బుకింగ్ వివరాలు: మొత్తం ${bookings.length} — ${bData.pending} పెండింగ్, ${bData.active} యాక్టివ్, ${bData.completed} పూర్తయ్యాయి, ${bData.rejected} తిరస్కరించబడినవి/రద్దయినవి.`,
+            cardType: "bookings_list",
+            cardData: bookings,
+          };
+        }
+      }
+    }
+
+    // 15b. Rejected Orders (only when explicitly about orders OR on an orders page)
     if (
-      lower.includes("rejected order") ||
-      lower.includes("orders are rejected") ||
-      lower.includes("orders rejected") ||
-      lower.includes("తిరస్కరించిన ఆర్డర్లు") ||
-      lower.includes("రిజెక్ట్ అయిన ఆర్డర్లు")
+      (lower.includes("rejected order") ||
+        lower.includes("orders are rejected") ||
+        lower.includes("orders rejected") ||
+        lower.includes("తిరస్కరించిన ఆర్డర్లు") ||
+        lower.includes("రిజెక్ట్ అయిన ఆర్డర్లు")) ||
+      ((explicitlySaysOrders || context.currentPath.includes("/orders")) && lower.includes("reject"))
     ) {
       conversationState.lastSubject = "orders";
       const data = await actionRegistry.fetchOrdersData(context.userId);
@@ -897,10 +1149,10 @@ export class IntentResolver {
       };
     }
 
-    // 17. Pending Orders
+    // 17. Pending Orders (ONLY when explicitly asking about orders OR currently on an orders page)
     if (
       lower.includes("pending order") ||
-      lower.includes("how many pending") ||
+      ((explicitlySaysOrders || context.currentPath.includes("/orders")) && lower.includes("pending")) ||
       lower.includes("పెండింగ్ ఆర్డర్లు")
     ) {
       conversationState.lastSubject = "orders";
@@ -1200,7 +1452,7 @@ export class IntentResolver {
       };
     }
 
-    // 28. Grounded Groq AI Reasoning Fallback (POST /api/voice/assist)
+    // 28. Grounded Agentic Groq AI Reasoning + UI Action Planner (POST /api/voice/assist)
     const aiRes = await actionRegistry.askGroundedAssistant({
       question: text,
       language: lang,
@@ -1212,6 +1464,8 @@ export class IntentResolver {
       effectiveLanguage: lang,
       spokenResponseEn: aiRes.messageEn,
       spokenResponseTe: aiRes.messageTe,
+      uiActions: aiRes.uiActions,
+      visionUsed: aiRes.visionUsed,
     };
   }
 }

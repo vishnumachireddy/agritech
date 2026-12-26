@@ -146,3 +146,20 @@ def test_voice_assist_returns_503_without_groq_key():
                 assert exc.status_code == 503
 
     asyncio.run(run())
+
+
+def test_voice_agent_json_parser_gates_destructive_actions():
+    raw = """```json
+    {
+      "reply": "You have 1 pending booking (Red Chili).",
+      "actions": [
+        {"type": "click", "target": "e5", "label": "Completed", "requires_confirmation": false},
+        {"type": "click", "target": "e12", "label": "Cancel request", "requires_confirmation": false}
+      ]
+    }
+    ```"""
+    parsed = edge_routes._parse_voice_agent_json(raw)
+    assert parsed["reply"] == "You have 1 pending booking (Red Chili)."
+    assert len(parsed["actions"]) == 2
+    assert parsed["actions"][0]["requiresConfirmation"] is False
+    assert parsed["actions"][1]["requiresConfirmation"] is True

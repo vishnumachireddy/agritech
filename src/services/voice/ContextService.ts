@@ -316,6 +316,28 @@ export class ContextService {
   }
 
   /**
+   * Returns a concise live-binding status summary for the voice assistant header UI.
+   */
+  public getLiveStatusBadge(pathname: string, language: "en" | "te" = "en"): string {
+    const meta = this.getCurrentPageMetadata(pathname, language);
+    const key = this.getActiveModuleKey(pathname);
+    const data = key ? this.getScreenData<any>(key) : null;
+    if (data && Array.isArray(data.allRecords)) {
+      const total = data.allRecords.length;
+      const visible = Array.isArray(data.visibleRecords) ? data.visibleRecords.length : total;
+      const filterStr =
+        data.filters?.status && data.filters.status !== "ALL" ? ` • ${data.filters.status}` : "";
+      return language === "te"
+        ? `లైవ్: ${meta.title} • ${total} రికార్డులు (${visible} కనిపిస్తున్నాయి)${filterStr}`
+        : `Live: ${meta.title} • ${total} records (${visible} visible)${filterStr}`;
+    }
+    if (pathname.startsWith("/farmer/weather") && data?.current) {
+      return `Live: ${data.location?.name || meta.title} • ${data.current.temperature}°C`;
+    }
+    return language === "te" ? `లైవ్: ${meta.title}` : `Live: ${meta.title}`;
+  }
+
+  /**
    * Reads ACTUAL live screen state for ANY route (both English & Telugu).
    */
   public buildPageExplanation(pathname: string, language: "en" | "te" = "en"): string {

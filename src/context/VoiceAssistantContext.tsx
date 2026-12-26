@@ -10,6 +10,7 @@ import { intentResolver, ResolvedIntent } from "@/services/voice/IntentResolver"
 import { actionRegistry, PendingAction, VoiceCardType } from "@/services/voice/ActionRegistry";
 import { conversationState } from "@/services/voice/ConversationState";
 import { screenCaptureService, ScreenCaptureState } from "@/services/voice/ScreenCaptureService";
+import { screenActionAgent } from "@/services/voice/ScreenActionAgent";
 import { useLanguage } from "@/hooks/useLanguage";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
@@ -35,6 +36,8 @@ export interface MessageHistoryItem {
   targetPath?: string;
   cardType?: VoiceCardType;
   cardData?: any;
+  executedActions?: string[];
+  visionUsed?: boolean;
 }
 
 export interface VoiceAssistantContextType {
@@ -234,6 +237,47 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           targetPath: resolved.targetPath,
           cardType: resolved.cardType,
           cardData: resolved.cardData,
+          visionUsed: resolved.visionUsed,
+        };
+
+        // Helper: execute safe UI actions directly on the live page & gate destructive ones
+        const runPlannedUIActions = async (actions: typeof resolved.uiActions) => {
+          if (!actions || actions.length === 0) return;
+          const logs: string[] = [];
+          const optionNotes: string[] = [];
+          for (const act of actions) {
+            if (act.requiresConfirmation) {
+              setPendingAction({
+                id: `ui_confirm_${Date.now()}`,
+                actionType: "ui_click",
+                category: "consequential",
+                payload: { target: act.target || act.label, label: act.label || act.target },
+                summaryEn: `Confirm clicking "${act.label || act.target}"?`,
+                summaryTe: `"${act.label || act.target}" క్లిక్ చేయడానికి ఖరారు చేయమంటారా?`,
+                createdAt: Date.now(),
+                expiresAt: Date.now() + 60000,
+              });
+              setAssistantStatus("awaiting_confirmation");
+              continue;
+            }
+            if (act.type === "navigate" && act.target) {
+              navigate(act.target);
+              logs.push(`Opened ${act.target}`);
+              continue;
+            }
+            const actRes = await screenActionAgent.executeUIAction(act);
+            logs.push(effectiveLang === "te" ? actRes.summaryTe : actRes.summaryEn);
+            if (!actRes.success || (actRes.optionsFound && actRes.optionsFound.length > 0)) {
+              optionNotes.push(effectiveLang === "te" ? actRes.summaryTe : actRes.summaryEn);
+            }
+          }
+          if (logs.length > 0) {
+            assistantItem.executedActions = logs;
+          }
+          if (optionNotes.length > 0) {
+            assistantItem.text = `${assistantItem.text}\n${optionNotes.join(" ")}`;
+            setLastResponse(assistantItem.text);
+          }
         };
 
         if (resolved.type === "control_stop") {
@@ -246,6 +290,16 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           setLanguage(resolved.executedData.targetLanguage);
           speechSynthesisService.speak(spokenText, resolved.executedData.targetLanguage);
           setAssistantStatus("success");
+        } else if (resolved.type === "ui_action") {
+          if (resolved.pendingAction) {
+            setPendingAction(resolved.pendingAction);
+            setAssistantStatus("awaiting_confirmation");
+          } else {
+            setAssistantStatus("executing");
+            await runPlannedUIActions(resolved.uiActions);
+            setAssistantStatus("success");
+          }
+          speechSynthesisService.speak(assistantItem.text, effectiveLang);
         } else if (
           (resolved.type === "initiate_booking" ||
             resolved.type === "initiate_cancel_booking" ||
@@ -277,14 +331,26 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
             result = await actionRegistry.executeCancelDroneBooking(action);
           } else if (action.actionType === "place_order") {
             result = await actionRegistry.executePlaceOrder(action);
+          } else if (action.actionType === "ui_click") {
+            const clickRes = await screenActionAgent.executeUIAction({
+              type: "click",
+              target: action.payload.target,
+              label: action.payload.label,
+            });
+            result = {
+              success: clickRes.success,
+              messageEn: clickRes.summaryEn,
+              messageTe: clickRes.summaryTe,
+            };
+            assistantItem.executedActions = [effectiveLang === "te" ? clickRes.summaryTe : clickRes.summaryEn];
           } else {
             result = await actionRegistry.executeDroneBooking(action);
           }
 
           const confirmText = effectiveLang === "te" ? result.messageTe : result.messageEn;
           assistantItem.text = confirmText;
-          if (result.cardType) assistantItem.cardType = result.cardType;
-          if (result.cardData) assistantItem.cardData = result.cardData;
+          if ((result as any).cardType) assistantItem.cardType = (result as any).cardType;
+          if ((result as any).cardData) assistantItem.cardData = (result as any).cardData;
           setLastResponse(confirmText);
           setAssistantStatus(result.success ? "success" : "error");
           speechSynthesisService.speak(confirmText, effectiveLang);
@@ -304,8 +370,12 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
             navigate(resolved.targetPath);
           }
         } else {
+          if (resolved.uiActions && resolved.uiActions.length > 0) {
+            setAssistantStatus("executing");
+            await runPlannedUIActions(resolved.uiActions);
+          }
           setAssistantStatus("idle");
-          speechSynthesisService.speak(spokenText, effectiveLang);
+          speechSynthesisService.speak(assistantItem.text, effectiveLang);
         }
 
         setHistory((prev) => [...prev, assistantItem]);

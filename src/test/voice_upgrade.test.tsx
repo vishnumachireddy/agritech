@@ -3,6 +3,7 @@ import { contextService } from "@/services/voice/ContextService";
 import { actionRegistry } from "@/services/voice/ActionRegistry";
 import { intentResolver } from "@/services/voice/IntentResolver";
 import { conversationState } from "@/services/voice/ConversationState";
+import { screenActionAgent } from "@/services/voice/ScreenActionAgent";
 import {
   detectLanguage,
   detectLanguageSwitchCommand,
@@ -256,5 +257,133 @@ describe("AgroSmart AI Master Voice + Weather + Drone Upgrade", () => {
     const res = await actionRegistry.fetchWeather({ preferScreen: false });
     expect(res.success).toBe(false);
     expect(res.messageEn).not.toContain("Andhra Pradesh");
+  });
+
+  it("answers 'how many pending' and 'how many pending errors' from LIVE Drone Booking History (not orders!)", async () => {
+    const nineBookings = [
+      {
+        id: "booking-sp-d95001",
+        booking_id: "booking-sp-d95001",
+        crop: "Red Chili",
+        field_area: 10,
+        estimated_cost: 5500,
+        provider_name: "AgriFly Precision Drones",
+        status: "PENDING",
+      },
+      ...Array.from({ length: 5 }, (_, i) => ({
+        id: `c-${i}`,
+        booking_id: `booking-c-${i}`,
+        crop: "Rice",
+        status: "COMPLETED",
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        id: `r-${i}`,
+        booking_id: `booking-r-${i}`,
+        crop: "Cotton",
+        status: "REJECTED",
+        rejection_reason: "Weather delay",
+      })),
+    ];
+    contextService.setScreenData("droneBookingHistory", {
+      bookings: nineBookings,
+      allRecords: nineBookings,
+      visibleRecords: [nineBookings[0]],
+      filters: { status: "PENDING" },
+    });
+
+    const q1 = await intentResolver.resolve("how many pending", {
+      currentPath: "/farmer/spray-booking/history",
+      language: "en",
+      userId: "farmer-1",
+    });
+    expect(q1.type).toBe("query_bookings");
+    expect(q1.spokenResponseEn).toContain("1 pending spray booking");
+    expect(q1.spokenResponseEn).toContain("Red Chili");
+    expect(q1.spokenResponseEn).toContain("booking-sp-d95001");
+    expect(q1.spokenResponseEn).not.toContain("0 pending orders");
+
+    const q2 = await intentResolver.resolve("how many pending errors", {
+      currentPath: "/farmer/spray-booking/history",
+      language: "en",
+      userId: "farmer-1",
+    });
+    expect(q2.spokenResponseEn).toContain("1 pending spray booking");
+    expect(q2.spokenResponseEn).toContain("Red Chili");
+
+    const q3 = await intentResolver.resolve("how many completed", {
+      currentPath: "/farmer/spray-booking/history",
+      language: "en",
+      userId: "farmer-1",
+    });
+    expect(q3.spokenResponseEn).toContain("5 completed spray bookings");
+
+    const q4 = await intentResolver.resolve("how many total", {
+      currentPath: "/farmer/spray-booking/history",
+      language: "en",
+      userId: "farmer-1",
+    });
+    expect(q4.spokenResponseEn).toContain("9 total bookings");
+  });
+
+  it("reads live DOM controls, clicks filter pills, types/clears search, opens dropdowns, and gates destructive clicks", async () => {
+    document.body.innerHTML = `
+      <main>
+        <input type="text" placeholder="Search crop, booking ID, operator, or location" value="" />
+        <button id="btn-all">All</button>
+        <button id="btn-pending" class="bg-primary text-primary-foreground">Pending</button>
+        <button id="btn-completed">Completed</button>
+        <button id="btn-cancel">Cancel request</button>
+        <select id="sel-state" aria-label="State">
+          <option value="AP">Andhra Pradesh</option>
+          <option value="TS">Telangana</option>
+        </select>
+      </main>
+    `;
+    let completedClicked = false;
+    document.getElementById("btn-completed")!.addEventListener("click", () => {
+      completedClicked = true;
+    });
+
+    const snap = screenActionAgent.extractInteractiveSnapshot();
+    expect(snap.controlCount).toBeGreaterThanOrEqual(6);
+    expect(snap.activeFilters).toContain("Pending");
+
+    // Safe filter click resolves immediately
+    const filterIntent = await intentResolver.resolve("select Completed", {
+      currentPath: "/farmer/spray-booking/history",
+      language: "en",
+    });
+    expect(filterIntent.type).toBe("ui_action");
+    expect(filterIntent.pendingAction).toBeUndefined();
+    const clickRes = await screenActionAgent.executeUIAction(filterIntent.uiActions![0]);
+    expect(clickRes.success).toBe(true);
+    expect(completedClicked).toBe(true);
+
+    // Search input updates live DOM value
+    const searchIntent = await intentResolver.resolve("search Red Chili", {
+      currentPath: "/farmer/spray-booking/history",
+      language: "en",
+    });
+    const typeRes = await screenActionAgent.executeUIAction(searchIntent.uiActions![0]);
+    expect(typeRes.success).toBe(true);
+    expect((document.querySelector("input") as HTMLInputElement).value).toBe("Red Chili");
+
+    // Clear search empties input
+    const clearRes = await screenActionAgent.executeUIAction({ type: "clear_input", target: "search" });
+    expect(clearRes.success).toBe(true);
+    expect((document.querySelector("input") as HTMLInputElement).value).toBe("");
+
+    // Open native dropdown lists actual options
+    const dropRes = await screenActionAgent.executeUIAction({ type: "open_dropdown", target: "State" });
+    expect(dropRes.success).toBe(true);
+    expect(dropRes.optionsFound).toEqual(["Andhra Pradesh", "Telangana"]);
+
+    // Destructive button is ALWAYS gated by confirmation
+    const cancelIntent = await intentResolver.resolve("click Cancel request", {
+      currentPath: "/farmer/spray-booking/history",
+      language: "en",
+    });
+    expect(cancelIntent.type).toBe("ui_action");
+    expect(cancelIntent.pendingAction?.actionType).toBe("ui_click");
   });
 });
