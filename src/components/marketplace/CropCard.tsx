@@ -1,7 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MapPin, IndianRupee, Package, Wheat, ShoppingCart, Flame, TrendingDown } from "lucide-react";
+import { MapPin, Package, ShoppingCart, TrendingUp } from "lucide-react";
 
 export interface MarketCrop {
   farmer_id: string;
@@ -24,53 +24,56 @@ interface CropCardProps {
 }
 
 const CropCard = ({ item, onBuyNow, onBulkOrder }: CropCardProps) => (
-  <Card className="hover:shadow-md transition-shadow">
-    <CardHeader className="pb-2">
-      <div className="flex items-start justify-between gap-1.5 flex-wrap">
-        <CardTitle className="text-sm sm:text-base flex items-center gap-1.5 min-w-0">
-          <Wheat className="w-4 h-4 text-primary flex-shrink-0" />
-          <span className="truncate">{item.crop_name}</span>
-        </CardTitle>
-        <div className="flex items-center gap-1 flex-wrap">
-          <Badge variant="secondary" className="text-[10px]">{item.farming_type}</Badge>
-          {item.demand_level === "high" ? (
-            <Badge className="bg-orange-500/15 text-orange-600 border-orange-500/30 text-[10px] gap-0.5">
-              <Flame className="w-3 h-3" /> High Demand
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="text-[10px] gap-0.5">
-              <TrendingDown className="w-3 h-3" /> Stable
-            </Badge>
-          )}
+  <Card className="border-border card-shadow flex flex-col">
+    <CardHeader className="pb-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <CardTitle className="text-base font-medium text-foreground truncate">{item.crop_name}</CardTitle>
+          <p className="text-xs text-muted-foreground mt-0.5 truncate">{item.farmer_name}</p>
         </div>
+        <Badge variant="secondary" className="shrink-0">{item.farming_type}</Badge>
       </div>
-      <p className="text-xs sm:text-sm text-muted-foreground">{item.farmer_name}</p>
+      <div className="flex items-center gap-2 pt-2">
+        {item.demand_level === "high" ? (
+          <Badge variant="outline" className="border-agri-orange/40 text-agri-orange bg-agri-orange/10 gap-1">
+            <TrendingUp className="w-3 h-3" strokeWidth={1.5} /> High demand
+          </Badge>
+        ) : (
+          <Badge variant="outline">Stable demand</Badge>
+        )}
+      </div>
     </CardHeader>
-    <CardContent className="space-y-2 text-xs sm:text-sm">
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1 text-muted-foreground"><MapPin className="w-3.5 h-3.5" /> Region</span>
-        <span>{item.region || "N/A"}</span>
-      </div>
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1 text-muted-foreground"><Package className="w-3.5 h-3.5" /> Available</span>
-        <span>{item.total_yield} kg</span>
-      </div>
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1 text-muted-foreground"><IndianRupee className="w-3.5 h-3.5" /> Price/kg</span>
-        <span className="font-semibold text-foreground">₹{item.expected_price}</span>
-      </div>
-      {item.distance_km !== null && (
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1 text-muted-foreground"><MapPin className="w-3.5 h-3.5" /> Distance</span>
-          <span>{item.distance_km.toFixed(1)} km away</span>
+    <CardContent className="space-y-3 text-xs flex-1 flex flex-col justify-between">
+      <div className="space-y-2 p-3 rounded-lg border border-border bg-background">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <MapPin className="w-3.5 h-3.5" strokeWidth={1.5} /> Region
+          </span>
+          <span className="text-foreground truncate">{item.region || "N/A"}</span>
         </div>
-      )}
-      <div className="flex gap-2 pt-1">
-        <Button size="sm" className="flex-1 h-9 touch-target" onClick={() => onBuyNow(item)}>
-          <ShoppingCart className="w-3.5 h-3.5 mr-1" /> Buy Now
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <Package className="w-3.5 h-3.5" strokeWidth={1.5} /> Available
+          </span>
+          <span className="tabular-nums text-foreground">{item.total_yield.toLocaleString("en-IN")} kg</span>
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border">
+          <span className="text-muted-foreground">Rate</span>
+          <span className="meta-mono font-medium text-sm text-foreground">₹{item.expected_price}/kg</span>
+        </div>
+        {item.distance_km !== null && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted-foreground">Distance</span>
+            <span className="meta-mono text-muted-foreground">{item.distance_km.toFixed(1)} km</span>
+          </div>
+        )}
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" className="flex-1 h-9" onClick={() => onBuyNow(item)}>
+          <ShoppingCart className="w-3.5 h-3.5" strokeWidth={1.5} /> Buy now
         </Button>
-        <Button size="sm" variant="outline" className="flex-1 h-9 touch-target" onClick={() => onBulkOrder(item)}>
-          Bulk Order
+        <Button size="sm" variant="outline" className="flex-1 h-9" onClick={() => onBulkOrder(item)}>
+          Bulk order
         </Button>
       </div>
     </CardContent>

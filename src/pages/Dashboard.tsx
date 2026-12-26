@@ -1,21 +1,36 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
+import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { Sprout, TrendingUp, Droplets, AlertTriangle, Shield, ArrowRight, Heart, ChevronDown, IndianRupee, Package } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowRight, MapPin } from "lucide-react";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { API_BASE } from "@/config";
+
+interface OrderItem {
+  id: string;
+  crop_name?: string;
+  quantity?: number;
+  total_price?: number;
+  status?: string;
+  created_at?: string;
+  consumer_name?: string;
+}
+
+const schemes = [
+  { name: "PM-KISAN", desc: "₹6,000/year income support for landholding farmers." },
+  { name: "PM Fasal Bima Yojana", desc: "Crop insurance against natural weather risks." },
+  { name: "Rythu Bharosa", desc: "Financial assistance and input subsidy." },
+  { name: "Soil Health Card", desc: "Soil testing and nutrient dosage guidance." },
+];
 
 const Dashboard = () => {
   const { user } = useAuth();
-  const [stats, setStats] = useState({ totalCrops: 0, activeOrders: 0, revenue: 0, waterSaved: "0L", alerts: 0 });
-  const [farmerRegion, setFarmerRegion] = useState("Your Region");
+  const [orders, setOrders] = useState<OrderItem[]>([]);
+  const [stats, setStats] = useState({ totalCrops: 0, activeOrders: 0, revenue: 0, waterSaved: "0 L", pending: 0 });
+  const [farmerRegion, setFarmerRegion] = useState("Not set");
   const [loading, setLoading] = useState(true);
-  const [schemes, setSchemes] = useState([
-    { name: "PM KISAN", desc: "₹6,000/yr income support for landholding farmers." },
-    { name: "PM Fasal Bima", desc: "Crop insurance against non-preventable natural risks." },
-    { name: "Rythu Bharosa", desc: "Financial assistance & input subsidy for farmers." },
-    { name: "Soil Health Card", desc: "Test soil health and get nutrient recommendations." },
-  ]);
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -28,36 +43,41 @@ const Dashboard = () => {
         if (user.region) setFarmerRegion(user.region);
         else if (user.user_metadata?.region) setFarmerRegion(user.user_metadata.region);
 
-        let cropCount = user.primary_crop ? 1 : 1;
+        let cropCount = user.primary_crop ? 1 : 0;
         if (user.secondary_crop && user.secondary_crop !== "none") cropCount += 1;
+        if (cropCount === 0) cropCount = 1;
 
-        let activeOrdersCount = 0;
-        let pendingCount = 0;
-        let totalRev = 0;
-
+        let orderList: OrderItem[] = [];
         try {
           const res = await fetch(`${API_BASE}/orders?farmer_id=${user.id}`);
           if (res.ok) {
             const data = await res.json();
             if (Array.isArray(data)) {
-              activeOrdersCount = data.filter((o: any) => o.status !== "delivered" && o.status !== "rejected").length;
-              pendingCount = data.filter((o: any) => o.status === "pending").length;
-              totalRev = data.filter((o: any) => o.status === "delivered").reduce((sum: number, o: any) => sum + Number(o.total_price || 0), 0);
+              orderList = data;
             }
           }
         } catch (err) {
           console.error("FastAPI orders fetch error:", err);
         }
 
-        const waterMap: Record<string, string> = { High: "3,200L", Medium: "2,450L", Low: "1,100L" };
-        const waterLabel = waterMap[user.water_availability || "Medium"] || "2,450L";
+        const activeOrdersCount = orderList.filter(
+          (o) => o.status !== "delivered" && o.status !== "rejected"
+        ).length;
+        const pendingCount = orderList.filter((o) => o.status === "pending").length;
+        const totalRev = orderList
+          .filter((o) => o.status === "delivered")
+          .reduce((sum, o) => sum + Number(o.total_price || 0), 0);
 
+        const waterMap: Record<string, string> = { High: "3,200 L", Medium: "2,450 L", Low: "1,100 L" };
+        const waterLabel = waterMap[user.water_availability || "Medium"] || "2,450 L";
+
+        setOrders(orderList);
         setStats({
           totalCrops: cropCount,
           activeOrders: activeOrdersCount,
           revenue: totalRev,
           waterSaved: waterLabel,
-          alerts: pendingCount,
+          pending: pendingCount,
         });
       } catch (err) {
         console.error("Dashboard fetch error:", err);
@@ -67,176 +87,249 @@ const Dashboard = () => {
     };
     fetchStats();
 
-    // Realtime subscription for orders
     const channel = supabase
       .channel("dashboard-orders")
-      .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: `farmer_id=eq.${user?.id}` }, () => {
-        console.log("Orders changed, refetching dashboard stats");
-        fetchStats();
-      })
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "orders", filter: `farmer_id=eq.${user?.id}` },
+        () => fetchStats()
+      )
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [user]);
 
+  const statusBreakdown = useMemo(() => {
+    const stages = [
+      { key: "pending", label: "Pending" },
+      { key: "accepted", label: "Accepted" },
+      { key: "packed", label: "Packed" },
+      { key: "out_for_delivery", label: "In transit" },
+      { key: "delivered", label: "Delivered" },
+      { key: "rejected", label: "Rejected" },
+    ];
+    return stages.map((stage) => ({
+      stage: stage.label,
+      count: orders.filter((o) => (o.status || "pending") === stage.key).length,
+    }));
+  }, [orders]);
+
+  const recentOrders = useMemo(() => orders.slice(0, 5), [orders]);
+
   const statCards = [
-    { label: "Total Crops", value: loading ? "..." : String(stats.totalCrops), sub: "Your registered crops", icon: Sprout, color: "text-primary" },
-    { label: "Active Orders", value: loading ? "..." : String(stats.activeOrders), sub: stats.activeOrders > 0 ? `${stats.alerts} pending` : "No active orders", icon: Package, color: "text-agri-blue" },
-    { label: "Revenue", value: loading ? "..." : `₹${stats.revenue.toLocaleString()}`, sub: "From delivered orders", icon: IndianRupee, color: "text-agri-teal" },
-    { label: "Water Saved", value: loading ? "..." : stats.waterSaved, sub: "Based on availability", icon: Droplets, color: "text-agri-amber" },
+    { label: "Registered crops", value: loading ? "—" : String(stats.totalCrops), detail: "Active in profile" },
+    {
+      label: "Active orders",
+      value: loading ? "—" : String(stats.activeOrders),
+      detail: stats.pending > 0 ? `${stats.pending} awaiting review` : "None pending review",
+    },
+    { label: "Delivered revenue", value: loading ? "—" : `₹${stats.revenue.toLocaleString("en-IN")}`, detail: "From completed orders" },
+    { label: "Water benchmark", value: loading ? "—" : stats.waterSaved, detail: `Availability: ${user?.water_availability || "Medium"}` },
   ];
+
+  const statusBadgeVariant = (status?: string) => {
+    if (status === "rejected") return "destructive" as const;
+    if (status === "pending") return "outline" as const;
+    if (status === "delivered") return "default" as const;
+    return "secondary" as const;
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Hero */}
-      <div className="agri-gradient rounded-2xl p-5 sm:p-6 md:p-8 text-primary-foreground">
-        <span className="inline-block px-3 py-1 bg-primary-foreground/20 rounded-full text-xs font-semibold tracking-wider uppercase mb-3">
-          Community Intelligence Hub
-        </span>
-        <h1 className="text-2xl sm:text-3xl font-display font-bold mb-2">Welcome{user?.full_name ? `, ${user.full_name}` : ""} to AgriAssist</h1>
-        <p className="text-primary-foreground/80 max-w-lg text-sm sm:text-base">
-          Your smart farming companion. Monitor crop health, get AI-powered insights,
-          and optimize your farm's productivity.
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-primary-foreground/70">District Regional Insights:</span>
-          <span className="font-display font-bold text-base sm:text-lg">{farmerRegion}</span>
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-border">
+        <div>
+          <p className="meta-mono text-xs text-muted-foreground inline-flex items-center gap-1.5 mb-1.5">
+            <MapPin className="w-3.5 h-3.5 text-primary" strokeWidth={1.5} />
+            <span>{farmerRegion}</span>
+          </p>
+          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
+            Dashboard
+          </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/farmer/spray-booking">Book spray service</Link>
+          </Button>
+          <Button asChild size="sm">
+            <Link to="/farmer/crop-scanner">Scan crop leaf</Link>
+          </Button>
         </div>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Stat row (numbers only, equal height) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {statCards.map((s) => (
-          <div key={s.label} className="bg-card rounded-xl p-5 card-shadow border border-border">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{s.label}</span>
-              <s.icon className={`w-5 h-5 ${s.color}`} />
-            </div>
-            <p className="text-2xl font-display font-bold text-foreground">{s.value}</p>
-            <p className="text-xs text-muted-foreground mt-1">{s.sub}</p>
+          <div
+            key={s.label}
+            className="rounded-xl border border-border bg-card p-5 card-shadow flex flex-col justify-between min-h-[112px]"
+          >
+            <p className="text-xs text-muted-foreground">{s.label}</p>
+            <p className="mt-2 text-2xl sm:text-[28px] font-medium tracking-[-0.02em] leading-none tabular-nums text-foreground">
+              {s.value}
+            </p>
+            <p className="mt-2 text-xs text-muted-foreground">{s.detail}</p>
           </div>
         ))}
       </div>
 
-      {/* Government Schemes */}
-      <div className="bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
-        <div className="flex items-center gap-3 mb-4">
-          <Shield className="w-7 h-7 sm:w-8 sm:h-8 text-primary shrink-0" />
-          <div>
-            <h2 className="font-display font-bold text-base sm:text-lg uppercase tracking-wide">Government Schemes</h2>
-            <p className="text-xs text-muted-foreground">Subsidies & Financial Aid</p>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {schemes.map((s) => (
-            <div key={s.name} className="p-3 rounded-lg border border-border hover:border-primary/30 transition-colors">
-              <p className="font-semibold text-sm text-foreground">{s.name}</p>
-              <p className="text-xs text-muted-foreground mt-1">{s.desc}</p>
-            </div>
-          ))}
-        </div>
-        <button className="mt-4 flex items-center gap-2 text-primary text-sm font-medium hover:underline">
-          View All <ArrowRight className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Bottom row */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Decision Score */}
-        <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Primary analytical row: 2/3 chart + 1/3 list */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
+        <div className="lg:col-span-2 rounded-xl border border-border bg-card p-5 sm:p-6 card-shadow flex flex-col">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
             <div>
-              <h3 className="font-display font-bold uppercase tracking-wide text-base">Farmer Decision Score™</h3>
-              <p className="text-sm text-muted-foreground">Status: <span className="text-primary font-semibold">{stats.alerts === 0 ? "EXCELLENT" : "NEEDS ATTENTION"}</span></p>
-              <span className="inline-flex items-center gap-1 mt-2 px-2 py-1 bg-accent text-primary text-xs font-medium rounded-full">
-                📈 Based on real-time data
-              </span>
+              <h2 className="text-base font-medium text-foreground">Orders by stage</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Live breakdown of incoming produce orders linked to your account
+              </p>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 border-primary flex flex-col items-center justify-center shrink-0">
-                <Heart className="w-4 h-4 text-primary mb-1" />
-                <span className="text-xl sm:text-2xl font-display font-bold text-primary">
-                  {stats.alerts === 0 ? "100%" : `${Math.max(0, 100 - stats.alerts * 10)}%`}
-                </span>
-              </div>
-              <button className="px-3 py-1.5 rounded-lg border border-border text-sm text-muted-foreground hover:bg-muted h-fit">
-                WHY? <ChevronDown className="w-3 h-3 inline ml-1" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Revenue Card */}
-        <div className="bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
-          <p className="text-xs font-semibold text-agri-orange uppercase tracking-wider">Total Revenue</p>
-          <p className="text-2xl sm:text-3xl font-display font-bold text-primary mt-2">₹{stats.revenue.toLocaleString()}</p>
-          <p className="text-xs text-muted-foreground mt-2">From {stats.activeOrders} active + delivered orders.</p>
-          <div className="mt-4 flex items-center justify-between text-xs">
-            <span className="text-muted-foreground">Efficiency Rating</span>
-            <span className="px-2 py-0.5 bg-accent text-primary font-semibold rounded-full">
-              {stats.alerts === 0 ? "EXCELLENT" : "GOOD"}
+            <span className="meta-mono text-xs text-muted-foreground tabular-nums">
+              {orders.length} total
             </span>
           </div>
-        </div>
-      </div>
 
-      {/* Decision Trace */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h3 className="font-display font-bold uppercase tracking-wide text-sm sm:text-base">Decision Trace Engine™</h3>
-            <span className="px-2 py-1 bg-accent text-primary text-xs font-medium rounded-full">Season Analysis</span>
-          </div>
-          <div className="flex flex-wrap gap-6 sm:gap-8 mb-4">
-            <div>
-              <p className="text-[10px] uppercase text-muted-foreground tracking-wider">Regret Score™</p>
-              <p className="font-display font-bold text-xl">{stats.alerts > 0 ? stats.alerts * 5 : 15} <span className="text-sm text-muted-foreground font-normal">/ 100</span></p>
+          {loading ? (
+            <div className="h-[280px] flex items-center justify-center text-sm text-muted-foreground">
+              Loading order data...
             </div>
-            <div>
-              <p className="text-[10px] uppercase text-muted-foreground tracking-wider">Tone</p>
-              <p className="text-sm font-medium text-foreground">"Learning together"</p>
+          ) : orders.length === 0 ? (
+            <div className="h-[280px] rounded-lg border border-dashed border-border flex flex-col items-center justify-center text-center px-6">
+              <p className="text-sm font-medium text-foreground">No orders recorded yet</p>
+              <p className="text-xs text-muted-foreground mt-1 max-w-xs">
+                Publish a production batch in Demand &amp; Supply to start receiving direct orders from buyers.
+              </p>
+              <Button asChild variant="outline" size="sm" className="mt-4">
+                <Link to="/farmer/demand-supply">Open Demand &amp; Supply</Link>
+              </Button>
             </div>
+          ) : (
+            <div className="w-full h-[280px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={statusBreakdown} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="hsl(var(--border))" />
+                  <XAxis
+                    dataKey="stage"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))", fontFamily: "IBM Plex Mono, monospace" }}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))", fontFamily: "IBM Plex Mono, monospace" }}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "hsl(var(--muted))" }}
+                    contentStyle={{
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
+                      borderRadius: 8,
+                      fontSize: 12,
+                      color: "hsl(var(--foreground))",
+                    }}
+                  />
+                  <Bar dataKey="count" name="Orders" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} maxBarSize={44} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        {/* Attention & Schemes */}
+        <div className="rounded-xl border border-border bg-card p-5 sm:p-6 card-shadow flex flex-col">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-base font-medium text-foreground">Government schemes</h2>
+            <Link
+              to="/farmer/govt-schemes"
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            >
+              View all <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </Link>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { label: "Crops", value: `${stats.totalCrops} registered`, color: "bg-primary" },
-              { label: "Revenue", value: `₹${stats.revenue.toLocaleString()}`, color: "bg-agri-blue" },
-              { label: "Orders", value: `${stats.activeOrders} active`, color: stats.alerts > 0 ? "bg-agri-red" : "bg-primary" },
-              { label: "Region", value: farmerRegion, color: "bg-primary" },
-            ].map((item) => (
-              <div key={item.label} className="text-center p-2 rounded-lg bg-muted/30">
-                <div className={`w-5 h-5 rounded-full ${item.color} mx-auto mb-1`} />
-                <p className="text-[10px] uppercase text-muted-foreground tracking-wider">{item.label}</p>
-                <p className="text-xs font-semibold text-foreground truncate">{item.value}</p>
+          <div className="divide-y divide-border flex-1">
+            {schemes.map((s) => (
+              <div key={s.name} className="py-3 first:pt-0 last:pb-0">
+                <p className="text-sm font-medium text-foreground">{s.name}</p>
+                <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{s.desc}</p>
               </div>
             ))}
           </div>
-          <div className="mt-4 p-3 bg-accent/50 rounded-lg">
-            <p className="text-xs font-semibold text-agri-orange">Insights</p>
-            <p className="text-xs text-muted-foreground">Your decisions are based on real-time data from your farm profile and orders.</p>
+          {stats.pending > 0 && (
+            <div className="mt-5 pt-4 border-t border-border flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-foreground">Pending action</p>
+                <p className="text-xs text-muted-foreground truncate">
+                  {stats.pending} order{stats.pending > 1 ? "s" : ""} need acceptance
+                </p>
+              </div>
+              <Button asChild size="sm" variant="outline" className="shrink-0">
+                <Link to="/farmer/orders">Review</Link>
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Recent orders ledger */}
+      <div className="rounded-xl border border-border bg-card card-shadow overflow-hidden">
+        <div className="px-5 py-4 border-b border-border flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-medium text-foreground">Recent orders</h2>
+            <p className="text-xs text-muted-foreground">Latest five records returned from the order service</p>
           </div>
+          <Link
+            to="/farmer/orders"
+            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
+          >
+            All orders <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </Link>
         </div>
 
-        <div className="bg-card rounded-xl p-6 card-shadow border border-border space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-accent flex items-center justify-center">
-              <Shield className="w-5 h-5 text-primary" />
-            </div>
-            <div>
-              <p className="text-xs uppercase text-muted-foreground tracking-wider">Crop Failure Early-Warning</p>
-              <p className="font-display font-bold text-lg">{stats.alerts > 2 ? "Medium Risk" : "Low Risk"}</p>
-            </div>
+        {recentOrders.length === 0 ? (
+          <div className="px-5 py-8 text-center text-sm text-muted-foreground">
+            {loading ? "Loading orders..." : "No orders to display."}
           </div>
-          <p className="text-sm text-muted-foreground">
-            {stats.alerts > 2
-              ? "You have multiple pending orders. Review them promptly."
-              : "Stable conditions. Keep monitoring your orders."}
-          </p>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground">Confidence: {stats.alerts === 0 ? "85%" : "70%"}</span>
-            <span className="text-primary font-semibold">Live Data</span>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm min-w-[560px]">
+              <thead>
+                <tr className="border-b border-border bg-surface-deep text-xs text-muted-foreground">
+                  <th className="py-2.5 px-5 font-medium">Order ID</th>
+                  <th className="py-2.5 px-4 font-medium">Crop</th>
+                  <th className="py-2.5 px-4 font-medium">Buyer</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Quantity</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Amount</th>
+                  <th className="py-2.5 px-5 font-medium text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {recentOrders.map((order) => (
+                  <tr key={order.id} className="hover:bg-muted/40 transition-colors duration-150">
+                    <td className="py-3 px-5 meta-mono text-xs text-muted-foreground">
+                      #{String(order.id || "").slice(0, 8)}
+                    </td>
+                    <td className="py-3 px-4 font-medium text-foreground">{order.crop_name || "Produce"}</td>
+                    <td className="py-3 px-4 text-muted-foreground">{order.consumer_name || "Buyer"}</td>
+                    <td className="py-3 px-4 text-right tabular-nums text-muted-foreground">
+                      {order.quantity ?? "—"} kg
+                    </td>
+                    <td className="py-3 px-4 text-right tabular-nums font-medium text-foreground">
+                      ₹{Number(order.total_price || 0).toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-3 px-5 text-right">
+                      <Badge variant={statusBadgeVariant(order.status)} className="capitalize">
+                        {(order.status || "pending").replace(/_/g, " ")}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

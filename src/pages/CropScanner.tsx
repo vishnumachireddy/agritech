@@ -1,9 +1,11 @@
 import { useState, useRef } from "react";
-import { Upload, Camera, ScanLine, Loader2, AlertTriangle, CheckCircle, ShieldAlert, Sparkles, Zap } from "lucide-react";
+import { Upload, Camera, ScanLine, Loader2, AlertTriangle, ShieldAlert, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import { API_BASE } from "@/config";
 
 interface ScanResult {
@@ -22,6 +24,8 @@ const CropScanner = () => {
   const [imageSizeKb, setImageSizeKb] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [scanStage, setScanStage] = useState<string>("");
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [result, setResult] = useState<ScanResult | null>(null);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
@@ -34,6 +38,8 @@ const CropScanner = () => {
     setImageBase64(null);
     setImageSizeKb(null);
     setResult(null);
+    setScanError(null);
+    setFileError(null);
     setSelectedCrop("");
     setScanStage("");
     if (fileInputRef.current) {
@@ -42,9 +48,8 @@ const CropScanner = () => {
   };
 
   /**
-   * Ultra-fast client-side image downscaling & compression.
-   * Resizes large 4-5MB camera photos to an optimal 960px JPEG (~60-90 KB).
-   * Reduces network payload by ~98% and cuts upload latency from ~10s to ~150ms!
+   * Client-side image downscaling and compression to 960px JPEG (~60-90 KB)
+   * before dispatching to the disease detection pipeline.
    */
   const optimizeImage = (
     fileOrDataUrl: File | string,
@@ -81,7 +86,6 @@ const CropScanner = () => {
           return;
         }
 
-        // Draw image scaled down
         ctx.drawImage(img, 0, 0, width, height);
         const optimizedDataUrl = canvas.toDataURL("image/jpeg", quality);
         const base64Clean = optimizedDataUrl.split(",")[1];
@@ -106,11 +110,11 @@ const CropScanner = () => {
   const openCamera = async () => {
     try {
       if (!navigator?.mediaDevices?.getUserMedia) {
-        toast.error("Camera is not supported on this browser or connection.");
+        toast.error("Camera is not supported on this browser or connection");
         return;
       }
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }
+        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
       });
       setCameraStream(stream);
       setIsCameraOpen(true);
@@ -121,9 +125,9 @@ const CropScanner = () => {
       }, 100);
     } catch (err: any) {
       if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-        toast.error("Camera permission was denied. Please allow camera access in browser settings.");
+        toast.error("Camera permission was denied. Allow camera access in browser settings.");
       } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
-        toast.error("No camera found on this device.");
+        toast.error("No camera found on this device");
       } else {
         toast.error("Camera access failed: " + (err.message || "Unknown error"));
       }
@@ -133,7 +137,7 @@ const CropScanner = () => {
 
   const closeCamera = () => {
     if (cameraStream) {
-      cameraStream.getTracks().forEach(track => track.stop());
+      cameraStream.getTracks().forEach((track) => track.stop());
     }
     setCameraStream(null);
     setIsCameraOpen(false);
@@ -144,7 +148,7 @@ const CropScanner = () => {
       const video = videoRef.current;
       const canvas = canvasRef.current;
       if (video.videoWidth === 0 || video.videoHeight === 0) {
-        toast.error("Camera video feed is not ready. Please try again.");
+        toast.error("Camera video feed is not ready. Try again.");
         return;
       }
       canvas.width = video.videoWidth;
@@ -154,6 +158,8 @@ const CropScanner = () => {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const rawDataUrl = canvas.toDataURL("image/jpeg", 0.9);
         closeCamera();
+        setFileError(null);
+        setScanError(null);
 
         try {
           const { previewUrl, base64, sizeKb } = await optimizeImage(rawDataUrl);
@@ -161,12 +167,12 @@ const CropScanner = () => {
           setImageBase64(base64);
           setImageSizeKb(sizeKb);
           setResult(null);
-          toast.success(`Photo captured & optimized (${sizeKb} KB)`);
+          toast.success(`Photo captured (${sizeKb} KB)`);
         } catch {
           setImagePreview(rawDataUrl);
           setImageBase64(rawDataUrl.split(",")[1]);
           setResult(null);
-          toast.success("Image captured!");
+          toast.success("Image captured");
         }
       }
     }
@@ -174,15 +180,21 @@ const CropScanner = () => {
 
   const handleFileSelect = async (file: File) => {
     if (!file) return;
+    setFileError(null);
+    setScanError(null);
 
     if (file.size === 0) {
-      toast.error("The selected file is empty. Please choose a valid image.");
+      const msg = "The selected file is empty. Choose a valid image.";
+      setFileError(msg);
+      toast.error(msg);
       return;
     }
 
     const allowedMimes = ["image/jpeg", "image/png", "image/webp"];
     if (!allowedMimes.includes(file.type.toLowerCase())) {
-      toast.error("Unsupported file type. Please upload a JPEG, PNG, or WebP image.");
+      const msg = "Unsupported file type. Upload a JPEG, PNG, or WebP image.";
+      setFileError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -192,27 +204,30 @@ const CropScanner = () => {
       setImageBase64(base64);
       setImageSizeKb(sizeKb);
       setResult(null);
-      toast.success(`Image ready • Optimized to ${sizeKb} KB for fast AI analysis`);
-    } catch (err: any) {
+      toast.success(`Image ready (${sizeKb} KB)`);
+    } catch (err) {
       console.error("Image optimization error:", err);
-      toast.error("Failed to read image. Please select a valid photo.");
+      const msg = "Could not read this image. Select a valid JPEG, PNG, or WebP photo.";
+      setFileError(msg);
+      toast.error(msg);
     }
   };
 
   const handleAnalyze = async () => {
     if (!imageBase64) {
-      toast.error("Please upload or capture a crop image first");
+      toast.error("Upload or capture a crop image first");
       return;
     }
     setLoading(true);
     setResult(null);
-    setScanStage("Analyzing leaf with Vision AI...");
+    setScanError(null);
+    setScanStage("Analyzing leaf via primary vision service");
 
     let diagnosticResult: ScanResult | null = null;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6500); // 6.5s timeout for primary edge function
+    const timeoutId = setTimeout(() => controller.abort(), 6500);
 
-    // Channel 1: Supabase Edge Function with fast timeout race
+    // Channel 1: Supabase Edge Function
     try {
       const { data, error } = await supabase.functions.invoke("crop-disease-scan", {
         body: { imageBase64, cropType: selectedCrop },
@@ -226,18 +241,18 @@ const CropScanner = () => {
       }
     } catch (primaryErr: any) {
       clearTimeout(timeoutId);
-      console.warn("Primary Edge Function slow or unavailable, triggering fast backend failover:", primaryErr.message);
+      console.warn("Primary Edge Function unavailable, trying backend failover:", primaryErr.message);
 
-      // Channel 2: High-speed FastAPI Backend route failover
+      // Channel 2: FastAPI Backend route failover
       try {
-        setScanStage("Consulting diagnostic engine...");
+        setScanStage("Checking secondary diagnostic service");
         const failoverRes = await fetch(`${API_BASE}/crop-disease-scan`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             imageBase64,
-            cropType: selectedCrop || "Crop"
-          })
+            cropType: selectedCrop || "Crop",
+          }),
         });
 
         if (failoverRes.ok) {
@@ -253,46 +268,71 @@ const CropScanner = () => {
 
     if (diagnosticResult) {
       setResult(diagnosticResult);
-      toast.success("Analysis complete!");
+      toast.success("Analysis complete");
     } else {
-      toast.error("Crop analysis timed out. Please check your internet connection and try again.");
+      const errMsg = "Both diagnostic services are unreachable or timed out. Check your connection and retry.";
+      setScanError(errMsg);
+      toast.error(errMsg);
     }
 
     setLoading(false);
     setScanStage("");
   };
 
-  const severityColor = (severity: string) => {
+  const severityStyle = (severity: string) => {
     switch (severity?.toLowerCase()) {
-      case "high": return "text-destructive bg-destructive/10";
-      case "medium": return "text-agri-amber bg-agri-amber/10";
-      case "low": return "text-agri-green bg-agri-green/10";
-      default: return "text-primary bg-primary/10";
+      case "high":
+        return "border-destructive/30 bg-destructive/10 text-destructive";
+      case "medium":
+        return "border-agri-amber/30 bg-agri-amber/10 text-agri-amber";
+      case "low":
+        return "border-primary/30 bg-primary/10 text-primary";
+      default:
+        return "border-border bg-secondary text-secondary-foreground";
     }
   };
 
+  const confidenceValue = result ? Math.min(100, Math.max(0, Number(result.confidence) || 0)) : 0;
+
   return (
-    <div className="animate-fade-in space-y-4 sm:space-y-6">
-      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-        <ScanLine className="w-6 h-6 text-primary shrink-0" />
-        <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">AI Crop Disease Scanner</h1>
-        <span className="px-2 py-0.5 bg-agri-amber/20 text-agri-amber text-[10px] font-bold uppercase rounded-full">Pro AI System</span>
+    <div className="animate-fade-in space-y-6">
+      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
+            Crop Disease Scanner
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Upload or photograph a leaf to receive pathology findings, symptoms, and treatment guidance.
+          </p>
+        </div>
+        {(imagePreview || result) && (
+          <Button variant="outline" size="sm" onClick={handleReset} className="self-start sm:self-auto">
+            <X className="w-3.5 h-3.5" strokeWidth={1.5} /> Clear scan
+          </Button>
+        )}
       </div>
-      <p className="text-xs sm:text-sm text-muted-foreground -mt-3">AI detects your crop and any disease automatically from the photo.</p>
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 sm:gap-6">
-        {/* Upload Section */}
-        <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border h-fit">
-          <h2 className="font-semibold text-sm mb-4">1. Capture or Upload Image</h2>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Upload column */}
+        <section className="lg:col-span-5 bg-card rounded-xl border border-border p-5 sm:p-6 card-shadow space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-medium text-foreground">1. Input image</h2>
+            {imageSizeKb !== null && (
+              <span className="meta-mono text-xs text-muted-foreground">{imageSizeKb} KB</span>
+            )}
+          </div>
 
-          <div className="mb-4">
-            <label className="text-xs font-bold text-muted-foreground uppercase mb-1.5 block">Optional: Select Crop Type</label>
+          <div className="space-y-1.5">
+            <label htmlFor="scanner-crop-type" className="text-xs font-medium text-muted-foreground block">
+              Crop type (optional)
+            </label>
             <select
+              id="scanner-crop-type"
               value={selectedCrop}
               onChange={(e) => setSelectedCrop(e.target.value)}
-              className="w-full bg-muted/50 border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+              className="w-full h-10 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <option value="">Auto-Detect Crop</option>
+              <option value="">Auto-detect crop</option>
               <option value="Tomato">Tomato</option>
               <option value="Potato">Potato</option>
               <option value="Rice">Rice</option>
@@ -313,145 +353,154 @@ const CropScanner = () => {
           />
 
           <div
-            className="border-2 border-dashed border-border rounded-xl p-4 sm:p-8 flex flex-col items-center justify-center text-center hover:border-primary/40 transition-colors cursor-pointer overflow-hidden aspect-square max-h-[300px] sm:max-h-none mx-auto w-full"
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const file = e.dataTransfer.files?.[0];
+              if (file) handleFileSelect(file);
+            }}
+            className="border border-dashed border-input rounded-xl bg-background hover:bg-muted/50 transition-colors duration-150 cursor-pointer overflow-hidden aspect-[4/3] flex flex-col items-center justify-center text-center p-4"
             onClick={() => fileInputRef.current?.click()}
           >
             {imagePreview ? (
-              <img src={imagePreview} alt="Crop preview" className="w-full h-full rounded-lg object-cover" />
+              <img src={imagePreview} alt="Selected crop leaf preview" className="w-full h-full rounded-lg object-cover" />
             ) : (
-              <>
-                <Upload className="w-8 h-8 sm:w-10 sm:h-10 text-muted-foreground mb-3" />
-                <p className="font-semibold text-sm text-foreground">Drop crop photo here</p>
-                <p className="text-xs text-muted-foreground mt-1">or click to browse (JPEG, PNG, WebP &lt; 5MB)</p>
-              </>
+              <div className="space-y-2 max-w-[240px]">
+                <Upload className="w-6 h-6 text-muted-foreground mx-auto" strokeWidth={1.5} />
+                <p className="text-sm font-medium text-foreground">Drop a leaf photo or browse</p>
+                <p className="text-xs text-muted-foreground">JPEG, PNG, or WebP. Resized locally before upload.</p>
+              </div>
             )}
           </div>
 
-          <div className="flex gap-2 sm:gap-3 mt-4">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-border text-xs sm:text-sm font-medium text-foreground hover:bg-muted"
-            >
-              <Upload className="w-4 h-4" /> Upload
-            </button>
-            <button
-              type="button"
-              onClick={openCamera}
-              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-border text-xs sm:text-sm font-medium text-foreground hover:bg-muted"
-            >
-              <Camera className="w-4 h-4" /> Camera
-            </button>
-          </div>
-
-          {imageSizeKb && (
-            <div className="mt-3 flex items-center justify-between px-3 py-1.5 bg-emerald-500/10 border border-emerald-500/25 rounded-lg text-xs text-emerald-700 dark:text-emerald-400">
-              <span className="flex items-center gap-1.5 font-medium">
-                <Zap className="w-3.5 h-3.5 text-emerald-500" /> Optimized Payload
-              </span>
-              <span className="font-semibold">{imageSizeKb} KB</span>
+          {fileError && (
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+              <span>{fileError}</span>
             </div>
           )}
 
-          <button
-            onClick={handleAnalyze}
-            disabled={loading || !imageBase64}
-            className="w-full mt-4 py-3 agri-gradient text-primary-foreground rounded-xl font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50 shadow-md transition-all active:scale-95"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanLine className="w-4 h-4" />}
-            {loading ? (scanStage || "AI is Analyzing…") : "Start Auto AI Scan"}
-          </button>
-        </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()} className="h-10">
+              <Upload className="w-4 h-4" strokeWidth={1.5} /> Upload file
+            </Button>
+            <Button type="button" variant="outline" onClick={openCamera} className="h-10">
+              <Camera className="w-4 h-4" strokeWidth={1.5} /> Open camera
+            </Button>
+          </div>
 
-        {/* Results */}
-        <div className="lg:col-span-3 bg-card rounded-xl border border-border overflow-hidden flex flex-col min-h-[420px] sm:min-h-[500px]">
-          <div className="bg-muted/30 px-6 py-4 border-b border-border flex justify-between items-center">
-            <h2 className="font-semibold text-sm">2. AI Diagnostic Report</h2>
+          <Button onClick={handleAnalyze} disabled={loading || !imageBase64} className="w-full h-11">
+            {loading ? (
+              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
+            ) : (
+              <ScanLine className="w-4 h-4" strokeWidth={1.5} />
+            )}
+            {loading ? scanStage || "Analyzing image..." : "Analyze image"}
+          </Button>
+        </section>
+
+        {/* Results column */}
+        <section className="lg:col-span-7 bg-card rounded-xl border border-border overflow-hidden card-shadow flex flex-col min-h-[420px]">
+          <div className="bg-surface-deep px-5 sm:px-6 py-3.5 border-b border-border flex items-center justify-between gap-2">
+            <h2 className="text-sm font-medium text-foreground">2. Diagnostic report</h2>
             {result && (
-              <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" onClick={handleReset} className="h-7 text-xs">
-                  New Scan
-                </Button>
-                <Badge className={`uppercase text-[10px] px-2 ${severityColor(result.severity)} border-none`}>
-                  {result.severity} Severity
-                </Badge>
-              </div>
+              <Badge variant="outline" className={`capitalize ${severityStyle(result.severity)}`}>
+                {result.severity} severity
+              </Badge>
             )}
           </div>
 
-          <div className="p-6 flex-1 bg-white">
+          <div className="p-5 sm:p-6 flex-1 bg-card">
             {loading && (
-              <div className="flex flex-col items-center justify-center text-center py-20 h-full">
-                <div className="relative mb-6">
-                  <div className="w-16 h-16 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
-                  <ScanLine className="w-6 h-6 text-primary absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 animate-pulse" />
+              <div className="flex flex-col items-center justify-center text-center py-20 h-full gap-3">
+                <Loader2 className="w-7 h-7 text-primary animate-spin" strokeWidth={1.5} />
+                <div>
+                  <p className="text-sm font-medium text-foreground">Analyzing leaf photo</p>
+                  <p className="text-xs text-muted-foreground mt-1">{scanStage || "Running diagnostic pipeline"}</p>
                 </div>
-                <p className="font-bold text-lg text-foreground">Analyzing Image...</p>
-                <p className="text-sm font-medium text-primary mt-1 animate-pulse">{scanStage || "Running AI Pathology Diagnostic"}</p>
-                <p className="text-xs text-muted-foreground mt-2">High-speed Vision Inference • Dual-Channel Pipeline</p>
               </div>
             )}
 
-            {!loading && !result && (
+            {!loading && scanError && (
+              <div className="flex flex-col items-center justify-center text-center py-16 h-full max-w-sm mx-auto gap-3">
+                <div className="w-10 h-10 rounded-lg bg-destructive/10 text-destructive flex items-center justify-center">
+                  <AlertTriangle className="w-5 h-5" strokeWidth={1.5} />
+                </div>
+                <p className="text-sm font-medium text-foreground">Analysis unavailable</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">{scanError}</p>
+                <Button variant="outline" size="sm" onClick={handleAnalyze} disabled={!imageBase64} className="mt-1">
+                  Retry analysis
+                </Button>
+              </div>
+            )}
+
+            {!loading && !scanError && !result && (
               <div className="flex flex-col items-center justify-center text-center py-20 h-full text-muted-foreground">
-                <ShieldAlert className="w-12 h-12 mb-4 opacity-20" />
-                <p className="font-medium">Ready for Diagnostic</p>
-                <p className="text-sm mt-1 max-w-[200px] mx-auto">Upload a clear photo of the leaf or affected area for processing.</p>
+                <ShieldAlert className="w-8 h-8 mb-3 opacity-40" strokeWidth={1.5} />
+                <p className="text-sm font-medium text-foreground">No report yet</p>
+                <p className="text-xs text-muted-foreground mt-1 max-w-[260px]">
+                  Select a well-lit photo of an affected leaf and run analysis to view findings here.
+                </p>
               </div>
             )}
 
             {!loading && result && (
-              <div className="space-y-6 animate-in fade-in duration-500">
-                {/* Identification Header */}
-                <div className="p-4 bg-muted/30 rounded-xl border border-border/50">
-                  <div className="flex items-center gap-3 mb-2">
-                    <div className="p-2 bg-primary/10 rounded-lg">
-                      <ShieldAlert className="w-5 h-5 text-primary" />
-                    </div>
+              <div className="space-y-6 animate-fade-in">
+                <div className="rounded-lg border border-border bg-background p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
                     <div>
-                      <p className="text-[10px] uppercase font-bold text-muted-foreground">Pathology Result</p>
-                      <p className="font-bold text-foreground text-xl">{result.disease}</p>
+                      <p className="text-xs text-muted-foreground">Detected condition</p>
+                      <p className="text-xl sm:text-2xl font-medium tracking-[-0.015em] text-foreground mt-0.5">
+                        {result.disease}
+                      </p>
                     </div>
-                    <div className="ml-auto text-right">
-                      <p className="text-[10px] uppercase font-bold text-muted-foreground">AI Confidence</p>
-                      <p className="font-bold text-agri-green text-lg">{result.confidence}%</p>
+                    <div className="sm:text-right">
+                      <p className="text-xs text-muted-foreground">Confidence</p>
+                      <p className="meta-mono text-xl font-medium text-primary mt-0.5">{confidenceValue}%</p>
                     </div>
                   </div>
+                  <Progress value={confidenceValue} className="h-1.5" />
                 </div>
 
-                {/* Symptoms & Treatment */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div>
-                    <h3 className="text-sm font-bold border-l-4 border-agri-amber pl-2 mb-3">Symptoms</h3>
-                    <ul className="text-sm space-y-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div className="space-y-2.5">
+                    <h3 className="text-sm font-medium text-foreground">Observed symptoms</h3>
+                    <ul className="space-y-2 text-sm text-muted-foreground">
                       {result.symptoms?.map((s, i) => (
-                        <li key={i} className="flex gap-2">
-                          <div className="w-1.5 h-1.5 rounded-full bg-agri-amber shrink-0 mt-1.5" />
-                          <span className="text-muted-foreground">{s}</span>
+                        <li key={i} className="flex items-start gap-2.5 leading-relaxed">
+                          <span className="w-1.5 h-1.5 rounded-full bg-agri-amber shrink-0 mt-2" />
+                          <span>{s}</span>
                         </li>
                       ))}
                     </ul>
                   </div>
+
                   <div className="space-y-4">
                     <div>
-                      <h3 className="text-sm font-bold border-l-4 border-agri-green pl-2 mb-2">Recommended Treatment</h3>
-                      <p className="text-sm text-foreground bg-agri-green/5 p-3 rounded-lg border border-agri-green/10">
+                      <h3 className="text-sm font-medium text-foreground mb-1.5">Recommended treatment</h3>
+                      <p className="text-sm text-foreground bg-background p-3.5 rounded-lg border border-border leading-relaxed">
                         {result.treatment}
                       </p>
                     </div>
                     <div>
-                      <h3 className="text-sm font-bold border-l-4 border-primary pl-2 mb-2">Prevention Plan</h3>
-                      <p className="text-sm text-muted-foreground">
-                        {result.prevention}
-                      </p>
+                      <h3 className="text-sm font-medium text-foreground mb-1.5">Prevention guidance</h3>
+                      <p className="text-sm text-muted-foreground leading-relaxed">{result.prevention}</p>
                     </div>
                   </div>
                 </div>
 
-                <div className="bg-agri-amber/5 p-4 rounded-xl border border-agri-amber/20">
-                  <p className="text-[10px] text-agri-amber font-bold flex items-center gap-2">
-                    <AlertTriangle className="w-3 h-3" /> DISCLAIMER:
-                    <span className="font-normal uppercase">AI results are advisory only. Consult local experts before large-scale chemical application.</span>
+                <div className="rounded-lg border border-agri-amber/25 bg-agri-amber/5 p-3.5 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-agri-amber shrink-0 mt-0.5" strokeWidth={1.5} />
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Diagnostic results are advisory only. Confirm with a local agricultural officer before large-scale chemical application.
                   </p>
                 </div>
               </div>
@@ -460,13 +509,17 @@ const CropScanner = () => {
 
           <canvas ref={canvasRef} className="hidden" />
 
-          {/* Camera Capture Modal */}
-          <Dialog open={isCameraOpen} onOpenChange={setIsCameraOpen}>
-            <DialogContent className="sm:max-w-xl p-0 overflow-hidden bg-black border-none" aria-describedby="camera-feed-desc">
+          <Dialog
+            open={isCameraOpen}
+            onOpenChange={(open) => {
+              if (!open) closeCamera();
+            }}
+          >
+            <DialogContent className="sm:max-w-xl p-0 overflow-hidden bg-black border-border" aria-describedby="camera-feed-desc">
               <DialogHeader className="sr-only">
-                <DialogTitle>Camera View</DialogTitle>
+                <DialogTitle>Camera view</DialogTitle>
                 <DialogDescription id="camera-feed-desc">
-                  Live camera stream for capturing crop leaf photos for disease diagnosis
+                  Live camera stream for capturing crop leaf photos
                 </DialogDescription>
               </DialogHeader>
               <div className="relative aspect-video bg-black flex items-center justify-center">
@@ -478,32 +531,22 @@ const CropScanner = () => {
                   className="w-full h-full object-cover"
                   onLoadedMetadata={() => videoRef.current?.play()}
                 />
-                <div className="absolute inset-0 border-2 border-white/20 pointer-events-none flex items-center justify-center">
-                  <div className="w-64 h-64 border-2 border-dashed border-white/50 rounded-lg" />
-                </div>
-                <div className="absolute top-4 left-4">
-                  <Badge className="bg-primary/80 border-none">Live Camera Feed</Badge>
+                <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+                  <div className="w-56 h-56 border border-dashed border-white/60 rounded-lg" />
                 </div>
               </div>
-              <div className="p-6 bg-card flex justify-center gap-4">
+              <div className="p-4 bg-card border-t border-border flex justify-center gap-3">
                 <Button variant="outline" onClick={closeCamera}>Cancel</Button>
-                <Button onClick={captureImage} className="gap-2 px-8">
-                  <Camera className="w-4 h-4" /> Capture Photo
+                <Button onClick={captureImage}>
+                  <Camera className="w-4 h-4" strokeWidth={1.5} /> Capture photo
                 </Button>
               </div>
             </DialogContent>
           </Dialog>
-        </div>
+        </section>
       </div>
     </div>
   );
 };
-
-// Helper for UI badges
-const Badge = ({ children, className, variant }: any) => (
-  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-medium ${className} ${variant === 'outline' ? 'border border-border' : ''}`}>
-    {children}
-  </span>
-);
 
 export default CropScanner;

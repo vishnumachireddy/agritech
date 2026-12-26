@@ -68,15 +68,20 @@ const FarmersDirectory = () => {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-foreground">Registered Farmers</h1>
-        <p className="text-muted-foreground text-xs sm:text-sm">Browse all farmers and their produce details</p>
+      <div className="pb-5 border-b border-border">
+        <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
+          Farmers
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          Browse registered farmers, crops, land area, and expected pricing.
+        </p>
       </div>
       <Input
-        placeholder="Search by name, crop, or region..."
+        placeholder="Search by name, crop, or region"
+        aria-label="Search farmers"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        className="w-full max-w-md h-10 text-xs sm:text-sm"
+        className="w-full max-w-sm h-10 text-sm bg-card"
       />
       {loading ? (
         <p className="text-muted-foreground text-sm">Loading farmers...</p>

@@ -172,18 +172,18 @@ const OrderModal = ({ item, mode, userId, onClose }: OrderModalProps) => {
             Available: <span className="text-foreground font-medium">{item.total_yield} kg</span>
           </div>
           <div className="space-y-2">
-            <Label className="text-xs sm:text-sm">Quantity (kg)</Label>
-            <Input type="number" min="1" step="1" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="Enter quantity" className="h-10 text-sm" />
+            <Label htmlFor="order_modal_qty" className="text-xs sm:text-sm">Quantity (kg)</Label>
+            <Input id="order_modal_qty" type="number" min="1" step="1" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="Enter quantity" className="h-10 text-sm" />
           </div>
           {total > 0 && (
             <div className="bg-muted rounded-md p-3 text-xs sm:text-sm space-y-1">
               <div className="flex justify-between">
-                <span>Total Price</span>
-                <span className="font-bold text-foreground">₹{total.toFixed(2)}</span>
+                <span>Total price</span>
+                <span className="font-semibold tabular-nums text-foreground">₹{total.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-muted-foreground text-xs">
-                <span>Est. Delivery</span>
-                <span>2-5 business days</span>
+                <span>Est. delivery</span>
+                <span>2–5 business days</span>
               </div>
             </div>
           )}

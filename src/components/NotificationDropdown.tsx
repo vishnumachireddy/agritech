@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, Check } from "lucide-react";
+import { Bell } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import {
@@ -52,26 +52,42 @@ const NotificationDropdown = () => {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="p-2 rounded-lg hover:bg-muted text-muted-foreground relative">
-          <Bell className="w-4 h-4" />
+        <button
+          type="button"
+          aria-label="Notifications"
+          className="w-8 h-8 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground relative flex items-center justify-center transition-colors duration-150"
+        >
+          <Bell className="w-4 h-4" strokeWidth={1.5} />
           {unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center px-1">
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 rounded-full bg-primary text-primary-foreground text-[10px] font-medium meta-mono flex items-center justify-center px-1">
               {unreadCount}
             </span>
           )}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72 max-h-80 overflow-auto">
+      <DropdownMenuContent align="end" className="w-80 max-h-80 overflow-auto p-1">
+        <div className="px-3 py-2 border-b border-border flex items-center justify-between">
+          <span className="text-xs font-medium text-foreground">Notifications</span>
+          {unreadCount > 0 && (
+            <span className="text-xs text-muted-foreground meta-mono">{unreadCount} unread</span>
+          )}
+        </div>
         {notifications.length === 0 ? (
-          <div className="p-4 text-center text-sm text-muted-foreground">No notifications</div>
+          <div className="px-3 py-6 text-center text-[13px] text-muted-foreground">No notifications</div>
         ) : (
           notifications.map((n) => (
-            <DropdownMenuItem key={n.id} className="flex flex-col items-start gap-1 cursor-pointer" onClick={() => !n.read && markAsRead(n.id)}>
-              <div className="flex items-center justify-between w-full">
-                <span className={`text-xs font-semibold ${n.read ? "text-muted-foreground" : "text-foreground"}`}>{n.title}</span>
-                {!n.read && <span className="w-2 h-2 rounded-full bg-primary shrink-0" />}
+            <DropdownMenuItem
+              key={n.id}
+              className="flex flex-col items-start gap-1 cursor-pointer rounded-md p-2.5"
+              onClick={() => !n.read && markAsRead(n.id)}
+            >
+              <div className="flex items-center justify-between w-full gap-2">
+                <span className={`text-[13px] ${n.read ? "text-muted-foreground font-normal" : "text-foreground font-medium"}`}>
+                  {n.title}
+                </span>
+                {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
               </div>
-              <span className="text-xs text-muted-foreground">{n.message}</span>
+              <span className="text-xs text-muted-foreground leading-relaxed">{n.message}</span>
             </DropdownMenuItem>
           ))
         )}

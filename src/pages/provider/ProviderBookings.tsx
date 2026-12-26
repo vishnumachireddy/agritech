@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { Loader2, Plane, CheckCircle2, Clock, MapPin, Calendar, Phone, ShieldCheck, XCircle, Play, AlertTriangle } from "lucide-react";
+import { Loader2, Plane, CheckCircle2, Clock, MapPin, Calendar, XCircle, Play } from "lucide-react";
 import { API_BASE } from "@/config";
 
 interface SprayBooking {
@@ -51,19 +50,14 @@ const ProviderBookings = () => {
 
   useEffect(() => {
     fetchProviderBookings();
-
-    // Listen to unified realtime DB events
     const handleDbChange = (event: any) => {
       const table = event?.detail?.table;
       if (table === "drone_bookings" || table === "spray_providers") {
         fetchProviderBookings();
       }
     };
-
     window.addEventListener("supabase_db_change", handleDbChange);
-    return () => {
-      window.removeEventListener("supabase_db_change", handleDbChange);
-    };
+    return () => window.removeEventListener("supabase_db_change", handleDbChange);
   }, []);
 
   const handleUpdateStatus = async (bookingId: string, newStatus: string) => {
@@ -72,7 +66,7 @@ const ProviderBookings = () => {
       const res = await fetch(`${API_BASE}/drone-bookings/${bookingId}/status`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus })
+        body: JSON.stringify({ status: newStatus }),
       });
 
       if (!res.ok) {
@@ -80,7 +74,7 @@ const ProviderBookings = () => {
         throw new Error(errData.detail || "Failed to update booking status");
       }
 
-      toast.success(`Booking status updated to ${newStatus}. Live WebSocket update sent to farmer!`);
+      toast.success(`Booking status updated to ${newStatus.replace(/_/g, " ").toLowerCase()}`);
       fetchProviderBookings();
     } catch (err: any) {
       toast.error(err.message || "Status update failed");
@@ -92,19 +86,19 @@ const ProviderBookings = () => {
   const getStatusBadge = (status: string) => {
     switch (status?.toUpperCase()) {
       case "PENDING":
-        return <Badge className="bg-amber-500/15 text-amber-600 border-amber-500/30 gap-1"><Clock className="w-3 h-3" /> PENDING</Badge>;
+        return <Badge variant="outline" className="border-agri-amber/40 text-agri-amber bg-agri-amber/10 gap-1"><Clock className="w-3 h-3" strokeWidth={1.5} /> Requested</Badge>;
       case "ACCEPTED":
-        return <Badge className="bg-blue-500/15 text-blue-600 border-blue-500/30 gap-1"><CheckCircle2 className="w-3 h-3" /> ACCEPTED</Badge>;
+        return <Badge variant="outline" className="border-agri-blue/40 text-agri-blue bg-agri-blue/10 gap-1"><CheckCircle2 className="w-3 h-3" strokeWidth={1.5} /> Accepted</Badge>;
       case "SCHEDULED":
-        return <Badge className="bg-indigo-500/15 text-indigo-600 border-indigo-500/30 gap-1"><Calendar className="w-3 h-3" /> SCHEDULED</Badge>;
+        return <Badge variant="secondary" className="gap-1"><Calendar className="w-3 h-3" strokeWidth={1.5} /> Scheduled</Badge>;
       case "IN_PROGRESS":
-        return <Badge className="bg-purple-500/15 text-purple-600 border-purple-500/30 gap-1 animate-pulse"><Plane className="w-3 h-3" /> IN PROGRESS</Badge>;
+        return <Badge variant="outline" className="border-agri-orange/40 text-agri-orange bg-agri-orange/10 gap-1"><Plane className="w-3 h-3" strokeWidth={1.5} /> In progress</Badge>;
       case "COMPLETED":
-        return <Badge className="bg-emerald-500/15 text-emerald-600 border-emerald-500/30 gap-1"><CheckCircle2 className="w-3 h-3" /> COMPLETED</Badge>;
+        return <Badge variant="default" className="gap-1"><CheckCircle2 className="w-3 h-3" strokeWidth={1.5} /> Completed</Badge>;
       case "REJECTED":
-        return <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1"><XCircle className="w-3 h-3" /> REJECTED</Badge>;
+        return <Badge variant="destructive" className="gap-1"><XCircle className="w-3 h-3" strokeWidth={1.5} /> Rejected</Badge>;
       case "CANCELLED":
-        return <Badge variant="outline" className="gap-1"><XCircle className="w-3 h-3" /> CANCELLED</Badge>;
+        return <Badge variant="outline" className="gap-1"><XCircle className="w-3 h-3" strokeWidth={1.5} /> Cancelled</Badge>;
       default:
         return <Badge variant="outline">{status}</Badge>;
     }
@@ -112,143 +106,123 @@ const ProviderBookings = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="w-6 h-6 animate-spin text-primary" />
-        <span className="ml-2 text-muted-foreground">Loading Provider Dispatch Portal...</span>
+      <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
+        <Loader2 className="w-4 h-4 animate-spin text-primary" strokeWidth={1.5} />
+        <span>Loading operator dispatch queue...</span>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 animate-fade-in max-w-6xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
+    <div className="space-y-6 animate-fade-in">
+      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-6 h-6 sm:w-7 sm:h-7 text-primary flex-shrink-0" />
-            <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">Spray Provider Operations Dashboard</h1>
-          </div>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Manage incoming field spraying requests and broadcast live progress to farmers</p>
+          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
+            Spray Operator Queue
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Review incoming field spraying requests and advance booking status live.
+          </p>
         </div>
-        <Badge variant="outline" className="self-start sm:self-auto text-xs py-1 px-3">Operator Role Active</Badge>
+        <span className="meta-mono text-xs text-muted-foreground">
+          {bookings.length} booking{bookings.length === 1 ? "" : "s"}
+        </span>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
         {bookings.length === 0 ? (
           <Card className="col-span-full border-dashed">
             <CardContent className="py-12 text-center text-muted-foreground">
-              <Plane className="w-10 h-10 mx-auto mb-3 opacity-20" />
-              <p className="font-semibold text-base">No spray bookings assigned</p>
-              <p className="text-xs mt-1">New farmer spray requests will appear here in real-time.</p>
+              <Plane className="w-8 h-8 mx-auto mb-3 opacity-30" strokeWidth={1.5} />
+              <p className="font-medium text-sm text-foreground">No spray bookings assigned</p>
+              <p className="text-xs mt-1">New farmer spray requests will appear here automatically.</p>
             </CardContent>
           </Card>
         ) : (
           bookings.map((b) => (
-            <Card key={b.id} className="overflow-hidden border-border/80 hover:border-primary/50 transition-colors shadow-sm">
-              <CardHeader className="bg-muted/20 pb-3">
+            <Card key={b.id} className="overflow-hidden border-border card-shadow">
+              <CardHeader className="bg-surface-deep border-b border-border pb-3">
                 <div className="flex flex-col xs:flex-row xs:items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <span className="text-[10px] uppercase font-bold text-primary">{b.spray_type}</span>
-                    <CardTitle className="text-base sm:text-lg font-bold truncate">{b.crop}</CardTitle>
-                    <CardDescription className="text-xs truncate">Farmer: <span className="font-semibold text-foreground">{b.farmer_name}</span> ({b.farmer_phone})</CardDescription>
+                    <p className="text-xs text-muted-foreground">{b.spray_type}</p>
+                    <CardTitle className="text-base font-medium truncate mt-0.5">{b.crop}</CardTitle>
+                    <CardDescription className="text-xs truncate">
+                      {b.farmer_name} · <span className="meta-mono">{b.farmer_phone}</span>
+                    </CardDescription>
                   </div>
-                  <div className="flex-shrink-0">{getStatusBadge(b.status)}</div>
+                  <div className="shrink-0">{getStatusBadge(b.status)}</div>
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 pt-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs bg-muted/30 p-3 rounded-lg border border-border/50">
+                <div className="grid grid-cols-2 gap-3 text-xs bg-background p-3.5 rounded-lg border border-border">
                   <div>
-                    <span className="text-muted-foreground block">Field Area:</span>
-                    <span className="font-bold text-foreground text-sm">{b.field_area} Acres</span>
+                    <span className="text-muted-foreground block">Field area</span>
+                    <span className="font-medium text-foreground text-sm tabular-nums">{b.field_area} acres</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground block">Estimated Revenue:</span>
-                    <span className="font-bold text-primary text-sm">₹{b.estimated_cost}</span>
+                    <span className="text-muted-foreground block">Estimated fee</span>
+                    <span className="font-medium text-primary text-sm tabular-nums">₹{b.estimated_cost}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground block">Scheduled Date:</span>
-                    <span className="font-medium text-foreground">{new Date(b.booking_date).toLocaleDateString()}</span>
+                    <span className="text-muted-foreground block">Date</span>
+                    <span className="meta-mono text-foreground">{new Date(b.booking_date).toLocaleDateString("en-IN")}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground block">Time Window:</span>
-                    <span className="font-medium text-foreground">{b.preferred_time}</span>
+                    <span className="text-muted-foreground block">Time slot</span>
+                    <span className="text-foreground">{b.preferred_time}</span>
                   </div>
                 </div>
 
-                <div className="space-y-1 text-xs text-muted-foreground">
-                  <p className="flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-primary shrink-0" /> <span className="font-semibold text-foreground">Location:</span> {b.field_location}
+                <div className="space-y-2 text-xs text-muted-foreground">
+                  <p className="flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                    <span className="text-foreground">{b.field_location}</span>
                   </p>
                   {b.additional_notes && (
-                    <p className="bg-amber-500/10 text-amber-700 p-2 rounded border border-amber-500/20 text-xs">
-                      <strong>Notes:</strong> {b.additional_notes}
+                    <p className="bg-background p-2.5 rounded-lg border border-agri-amber/30 text-muted-foreground">
+                      <span className="font-medium text-foreground">Notes: </span>
+                      {b.additional_notes}
                     </p>
                   )}
                 </div>
 
-                {/* Operator Actions State Machine Controls */}
-                <div className="pt-2 border-t flex flex-wrap gap-2">
+                <div className="pt-3 border-t border-border flex flex-wrap gap-2">
                   {b.status === "PENDING" && (
                     <>
-                      <Button
-                        size="sm"
-                        disabled={updatingId === b.id}
-                        onClick={() => handleUpdateStatus(b.id, "ACCEPTED")}
-                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white gap-1 h-9 touch-target"
-                      >
-                        {updatingId === b.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                        Accept Request
+                      <Button size="sm" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "ACCEPTED")} className="flex-1 h-9">
+                        {updatingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                        Accept request
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={updatingId === b.id}
-                        onClick={() => handleUpdateStatus(b.id, "REJECTED")}
-                        className="flex-1 text-destructive hover:bg-destructive/10 gap-1 h-9 touch-target"
-                      >
-                        <XCircle className="w-3.5 h-3.5" /> Reject
+                      <Button size="sm" variant="outline" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "REJECTED")} className="flex-1 h-9 text-destructive hover:text-destructive">
+                        <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} /> Reject
                       </Button>
                     </>
                   )}
 
                   {b.status === "ACCEPTED" && (
-                    <Button
-                      size="sm"
-                      disabled={updatingId === b.id}
-                      onClick={() => handleUpdateStatus(b.id, "SCHEDULED")}
-                      className="w-full bg-indigo-600 hover:bg-indigo-700 text-white gap-1 h-9 touch-target"
-                    >
-                      {updatingId === b.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Calendar className="w-3.5 h-3.5" />}
-                      Schedule Operator Crew
+                    <Button size="sm" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "SCHEDULED")} className="w-full h-9">
+                      {updatingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                      Schedule crew
                     </Button>
                   )}
 
                   {b.status === "SCHEDULED" && (
-                    <Button
-                      size="sm"
-                      disabled={updatingId === b.id}
-                      onClick={() => handleUpdateStatus(b.id, "IN_PROGRESS")}
-                      className="w-full bg-purple-600 hover:bg-purple-700 text-white gap-1 h-9 touch-target"
-                    >
-                      {updatingId === b.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                      Start Spraying Service
+                    <Button size="sm" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "IN_PROGRESS")} className="w-full h-9">
+                      {updatingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Play className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                      Start spraying
                     </Button>
                   )}
 
                   {b.status === "IN_PROGRESS" && (
-                    <Button
-                      size="sm"
-                      disabled={updatingId === b.id}
-                      onClick={() => handleUpdateStatus(b.id, "COMPLETED")}
-                      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white gap-1 h-9 touch-target"
-                    >
-                      {updatingId === b.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                      Mark Spraying Completed
+                    <Button size="sm" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "COMPLETED")} className="w-full h-9">
+                      {updatingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                      Mark completed
                     </Button>
                   )}
 
                   {(b.status === "COMPLETED" || b.status === "REJECTED" || b.status === "CANCELLED") && (
-                    <span className="text-xs italic text-muted-foreground w-full text-center py-1">
-                      Service Lifecycle Finalized ({b.status})
+                    <span className="text-xs text-muted-foreground w-full text-center py-1">
+                      Final status: {b.status.toLowerCase()}
                     </span>
                   )}
                 </div>

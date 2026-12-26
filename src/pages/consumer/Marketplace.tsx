@@ -240,7 +240,14 @@ const Marketplace = () => {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <h1 className="text-2xl font-display font-bold text-foreground">Marketplace</h1>
+      <div className="pb-5 border-b border-border">
+        <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
+          Marketplace
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          Source produce directly from registered farms for retail or bulk orders.
+        </p>
+      </div>
 
       <MarketplaceStats {...stats} loading={loading} />
 

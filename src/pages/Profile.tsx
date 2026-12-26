@@ -237,115 +237,116 @@ const UnifiedProfile = () => {
     };
 
     if (loading) {
-        return <div className="p-8 text-center text-muted-foreground animate-pulse">Loading profile...</div>;
+        return <div className="p-8 text-center text-sm text-muted-foreground">Loading profile...</div>;
     }
 
     const completionPct = calculateCompletion();
 
     return (
         <div className="max-w-5xl mx-auto space-y-6 animate-fade-in pb-12">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 pb-5 border-b border-border">
                 <div>
-                    <h1 className="text-2xl sm:text-3xl font-display font-bold">Profile Settings</h1>
-                    <p className="text-sm text-muted-foreground mt-1">Manage your account and preferences</p>
+                    <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">Profile</h1>
+                    <p className="text-sm text-muted-foreground mt-1">Manage your account details and farm or buyer preferences.</p>
                 </div>
                 {!editMode && (
-                    <Button onClick={() => setEditMode(true)} className="gap-2 w-full sm:w-auto shrink-0">
-                        <Edit2 className="w-4 h-4" /> Edit Profile
+                    <Button onClick={() => setEditMode(true)} variant="outline" size="sm" className="gap-2 w-full sm:w-auto shrink-0">
+                        <Edit2 className="w-4 h-4" strokeWidth={1.5} /> Edit profile
                     </Button>
                 )}
                 {editMode && (
                     <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
-                        <Button variant="outline" onClick={handleCancel} disabled={saving} className="w-full sm:w-auto"><X className="w-4 h-4 mr-2" /> Cancel</Button>
-                        <Button onClick={handleSave} disabled={saving} className="w-full sm:w-auto"><Save className="w-4 h-4 mr-2" /> {saving ? 'Saving...' : 'Save Changes'}</Button>
+                        <Button variant="outline" size="sm" onClick={handleCancel} disabled={saving} className="w-full sm:w-auto"><X className="w-4 h-4 mr-1.5" strokeWidth={1.5} /> Cancel</Button>
+                        <Button size="sm" onClick={handleSave} disabled={saving} className="w-full sm:w-auto"><Save className="w-4 h-4 mr-1.5" strokeWidth={1.5} /> {saving ? 'Saving...' : 'Save changes'}</Button>
                     </div>
                 )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                 {/* SIDEBAR & PHOTO */}
-                <div className="md:col-span-1 space-y-6">
-                    <Card className="text-center overflow-hidden border-border/60">
-                        <div className="h-24 bg-gradient-to-r from-primary/80 to-primary-focus w-full"></div>
-                        <CardContent className="pt-0 relative px-6 pb-6">
-                            <div className="relative w-24 h-24 mx-auto -mt-12 mb-4 rounded-full border-4 border-card bg-muted flex items-center justify-center overflow-hidden">
-                                {photoUrl ? (
-                                    <img src={photoUrl} alt="Profile" className="w-full h-full object-cover" />
-                                ) : (
-                                    <span className="text-3xl font-bold text-muted-foreground">{formData.full_name?.charAt(0).toUpperCase()}</span>
-                                )}
-                                {editMode && (
-                                    <label className="absolute inset-0 bg-black/50 cursor-pointer flex items-center justify-center transition-opacity opacity-0 hover:opacity-100">
-                                        <Camera className="w-6 h-6 text-white" />
-                                        <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} disabled={uploading} />
-                                    </label>
-                                )}
-                            </div>
-                            <h2 className="text-xl font-bold truncate">{formData.full_name || "User Name"}</h2>
-                            <p className="text-sm text-muted-foreground capitalize">{role}</p>
-
-                            <div className="mt-4 space-y-2 text-sm text-left px-2">
-                                <div className="flex items-center gap-2 text-muted-foreground">
-                                    <span className="font-semibold text-foreground">Email:</span>
-                                    <span className="truncate" title={formData.email}>{formData.email || "N/A"}</span>
+                <div className="md:col-span-1 space-y-4">
+                    <Card className="overflow-hidden border-border">
+                        <CardContent className="p-5">
+                            <div className="flex flex-col items-center text-center">
+                                <div className="relative w-20 h-20 mb-3 rounded-xl border border-border bg-secondary flex items-center justify-center overflow-hidden">
+                                    {photoUrl ? (
+                                        <img src={photoUrl} alt="Profile" className="w-full h-full object-cover" />
+                                    ) : (
+                                        <span className="text-2xl font-medium text-foreground">{formData.full_name?.charAt(0).toUpperCase() || "U"}</span>
+                                    )}
+                                    {editMode && (
+                                        <label className="absolute inset-0 bg-black/50 cursor-pointer flex items-center justify-center transition-opacity opacity-0 hover:opacity-100">
+                                            <Camera className="w-5 h-5 text-white" strokeWidth={1.5} />
+                                            <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} disabled={uploading} />
+                                        </label>
+                                    )}
                                 </div>
-                                <div className="flex items-center gap-2 text-muted-foreground">
-                                    <span className="font-semibold text-foreground">Location:</span>
-                                    <span className="truncate" title={formData.region || `${formData.district || ''}, ${formData.state || ''}`.replace(/^, /, '')}>
+                                <h2 className="text-base font-medium text-foreground truncate w-full">{formData.full_name || "User"}</h2>
+                                <p className="text-xs text-muted-foreground capitalize mt-0.5">{role}</p>
+                            </div>
+
+                            <div className="mt-4 pt-4 border-t border-border space-y-2 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-muted-foreground">Email</span>
+                                    <span className="text-foreground truncate" title={formData.email}>{formData.email || "N/A"}</span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-muted-foreground">Location</span>
+                                    <span className="text-foreground truncate" title={formData.region || `${formData.district || ''}, ${formData.state || ''}`.replace(/^, /, '')}>
                                         {formData.region || (formData.district || formData.state ? `${formData.district || ''}${formData.district && formData.state ? ', ' : ''}${formData.state || ''}` : "N/A")}
                                     </span>
                                 </div>
                                 {role === "farmer" && (
                                     <>
-                                        <div className="flex items-center gap-2 text-muted-foreground">
-                                            <span className="font-semibold text-foreground">Crops:</span>
-                                            <span className="truncate" title={formData.primary_crops}>{formData.primary_crops || "N/A"}</span>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-muted-foreground">Crops</span>
+                                            <span className="text-foreground truncate" title={formData.primary_crops}>{formData.primary_crops || "N/A"}</span>
                                         </div>
-                                        <div className="flex items-center gap-2 text-muted-foreground">
-                                            <span className="font-semibold text-foreground">Yield (Land):</span>
-                                            <span className="truncate">{formData.total_land_area ? `${formData.total_land_area} Acres` : "N/A"}</span>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-muted-foreground">Land area</span>
+                                            <span className="text-foreground tabular-nums truncate">{formData.total_land_area ? `${formData.total_land_area} acres` : "N/A"}</span>
                                         </div>
                                     </>
                                 )}
                                 {role === "consumer" && (
                                     <>
-                                        <div className="flex items-center gap-2 text-muted-foreground">
-                                            <span className="font-semibold text-foreground">Needs:</span>
-                                            <span className="truncate" title={formData.preferred_crops}>{formData.preferred_crops || "N/A"}</span>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-muted-foreground">Preferred</span>
+                                            <span className="text-foreground truncate" title={formData.preferred_crops}>{formData.preferred_crops || "N/A"}</span>
                                         </div>
-                                        <div className="flex items-center gap-2 text-muted-foreground">
-                                            <span className="font-semibold text-foreground">Volume:</span>
-                                            <span className="truncate">{formData.purchase_volume_capacity ? `${formData.purchase_volume_capacity} Tons` : "N/A"}</span>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-muted-foreground">Volume</span>
+                                            <span className="text-foreground tabular-nums truncate">{formData.purchase_volume_capacity ? `${formData.purchase_volume_capacity} tons` : "N/A"}</span>
                                         </div>
                                     </>
                                 )}
                             </div>
 
-                            <div className="mt-4 pt-4 border-t border-border/50 text-left">
-                                <p className="text-xs font-bold uppercase text-muted-foreground mb-2 flex justify-between">
-                                    Profile Completion <span>{completionPct}%</span>
-                                </p>
-                                <Progress value={completionPct} className="h-2" />
-                                {completionPct < 100 && (
-                                    <p className="text-xs text-agri-amber mt-2 leading-tight">Complete your profile to unlock all platform features.</p>
-                                )}
+                            <div className="mt-4 pt-4 border-t border-border">
+                                <div className="text-xs text-muted-foreground mb-2 flex justify-between">
+                                    <span>Profile completion</span>
+                                    <span className="meta-mono text-foreground">{completionPct}%</span>
+                                </div>
+                                <Progress value={completionPct} className="h-1.5" />
                             </div>
                         </CardContent>
                     </Card>
 
-                    <Card className="border-border/60">
-                        <div className="flex flex-col p-2">
+                    <Card className="border-border">
+                        <div className="flex flex-col p-1.5 gap-1">
                             <button
-                                className={`flex items-center gap-3 w-full text-left px-4 py-3 rounded-md text-sm font-medium transition-colors ${activeTab === 'personal' ? 'bg-primary/10 text-primary' : 'hover:bg-muted/50 text-muted-foreground'}`}
+                                type="button"
+                                className={`flex items-center gap-2.5 w-full text-left px-3 h-9 rounded-lg text-sm transition-colors duration-150 ${activeTab === 'personal' ? 'bg-accent text-foreground font-medium' : 'hover:bg-muted text-muted-foreground'}`}
                                 onClick={() => setActiveTab('personal')}
                             >
-                                <Activity className="w-4 h-4" /> Personal Information
+                                <Activity className="w-4 h-4" strokeWidth={1.5} /> Personal information
                             </button>
                             <button
-                                className={`flex items-center gap-3 w-full text-left px-4 py-3 rounded-md text-sm font-medium transition-colors ${activeTab === 'account' ? 'bg-primary/10 text-primary' : 'hover:bg-muted/50 text-muted-foreground'}`}
+                                type="button"
+                                className={`flex items-center gap-2.5 w-full text-left px-3 h-9 rounded-lg text-sm transition-colors duration-150 ${activeTab === 'account' ? 'bg-accent text-foreground font-medium' : 'hover:bg-muted text-muted-foreground'}`}
                                 onClick={() => setActiveTab('account')}
                             >
-                                <Key className="w-4 h-4" /> Account Settings
+                                <Key className="w-4 h-4" strokeWidth={1.5} /> Account settings
                             </button>
                         </div>
                     </Card>
@@ -353,9 +354,9 @@ const UnifiedProfile = () => {
 
                 {/* MAIN FIELDS */}
                 <div className="md:col-span-3 space-y-6">
-                    <Card className="border-border/60">
-                        <CardHeader className="bg-muted/30 border-b">
-                            <CardTitle>{activeTab === 'personal' ? 'Personal Information' : 'Account Details'}</CardTitle>
+                    <Card className="border-border">
+                        <CardHeader className="bg-surface-deep border-b border-border">
+                            <CardTitle>{activeTab === 'personal' ? 'Personal information' : 'Account details'}</CardTitle>
                         </CardHeader>
                         <CardContent className="pt-6">
 
@@ -364,14 +365,14 @@ const UnifiedProfile = () => {
 
                                     {/* Common Personal */}
                                     <div className="space-y-4">
-                                        <h3 className="text-sm font-bold uppercase tracking-wider text-primary border-b pb-2">Basic Info</h3>
+                                        <h3 className="text-sm font-medium text-foreground border-b border-border pb-2">Basic details</h3>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div className="space-y-2">
-                                                <Label>Full Name *</Label>
+                                                <Label>Full name</Label>
                                                 <Input value={formData.full_name || ""} onChange={(e) => handleInputChange("full_name", e.target.value)} disabled={!editMode} />
                                             </div>
                                             <div className="space-y-2">
-                                                <Label>Phone Number</Label>
+                                                <Label>Phone number</Label>
                                                 <Input value={formData.phone_number || ""} onChange={(e) => handleInputChange("phone_number", e.target.value)} disabled={!editMode} placeholder="10-digit number" />
                                             </div>
                                         </div>
@@ -379,7 +380,7 @@ const UnifiedProfile = () => {
 
                                     {/* Common Location */}
                                     <div className="space-y-4">
-                                        <h3 className="text-sm font-bold uppercase tracking-wider text-primary border-b pb-2">Location</h3>
+                                        <h3 className="text-sm font-medium text-foreground border-b border-border pb-2">Location</h3>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                             <div className="space-y-2">
                                                 <Label>State</Label>
@@ -422,7 +423,7 @@ const UnifiedProfile = () => {
                                             </div>
                                         </div>
                                         <div className="space-y-2">
-                                            <Label>Detailed Address</Label>
+                                            <Label>Detailed address</Label>
                                             <Input value={formData.address || ""} onChange={(e) => handleInputChange("address", e.target.value)} disabled={!editMode} />
                                         </div>
                                     </div>
@@ -430,9 +431,9 @@ const UnifiedProfile = () => {
                                     {/* Role Specific */}
                                     {role === "farmer" && (
                                         <div className="space-y-4">
-                                            <h3 className="text-sm font-bold uppercase tracking-wider text-agri-orange border-b pb-2 flex items-center gap-2">
-                                                Agricultural Details
-                                                {completionPct === 100 && <Badge className="bg-green-500 hover:bg-green-600 gap-1"><CheckCircle2 className="w-3 h-3" /> Verified Farmer</Badge>}
+                                            <h3 className="text-sm font-medium text-foreground border-b border-border pb-2 flex items-center gap-2">
+                                                Agricultural details
+                                                {completionPct === 100 && <Badge variant="default" className="gap-1"><CheckCircle2 className="w-3 h-3" strokeWidth={1.5} /> Verified</Badge>}
                                             </h3>
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 <div className="space-y-2">
@@ -474,7 +475,7 @@ const UnifiedProfile = () => {
 
                                     {role === "consumer" && (
                                         <div className="space-y-4">
-                                            <h3 className="text-sm font-bold uppercase tracking-wider text-agri-orange border-b pb-2">Business Details</h3>
+                                            <h3 className="text-sm font-medium text-foreground border-b border-border pb-2">Business details</h3>
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 <div className="space-y-2">
                                                     <Label>Business Name</Label>

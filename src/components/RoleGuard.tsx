@@ -16,8 +16,8 @@ const RoleGuard = ({ children, allowedRole }: RoleGuardProps) => {
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          <span className="text-sm font-medium text-muted-foreground animate-pulse">
-            Loading AgroSmart...
+          <span className="text-sm font-medium text-muted-foreground">
+            Loading AgroSmart AI...
           </span>
         </div>
       </div>

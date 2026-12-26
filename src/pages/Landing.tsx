@@ -1,276 +1,443 @@
-import React from 'react';
-import { motion } from 'framer-motion';
-import { Leaf, Shield, ShoppingCart, Users, ArrowRight, Sprout, Sun, Cpu, Zap, Globe } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { Button } from '@/components/ui/button';
-import { useLanguage } from '@/hooks/useLanguage';
-import BgImage from '@/assets/BGIMG.png';
+import React, { useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  ArrowRight,
+  ScanLine,
+  BookOpen,
+  Cloud,
+  Plane,
+  ShoppingCart,
+  ShieldCheck,
+  Globe,
+  Menu,
+  Check,
+  MapPin,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { BrandMark } from "@/components/BrandMark";
+import { useLanguage } from "@/hooks/useLanguage";
+import heroField from "@/assets/hero-field.webp";
 
-const FeatureCard = ({ icon: Icon, title, description, delay }: { icon: any, title: string, description: string, delay: number }) => (
-    <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay }}
-        whileHover={{ y: -5 }}
-        className="bg-card p-6 rounded-2xl border border-border/50 shadow-sm hover:shadow-md transition-all relative overflow-hidden group"
-    >
-        <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-3xl -mr-16 -mt-16 transition-all group-hover:bg-primary/10"></div>
-        <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center text-primary mb-4">
-            <Icon className="w-6 h-6" />
-        </div>
-        <h3 className="text-xl font-bold mb-2">{title}</h3>
-        <p className="text-muted-foreground leading-relaxed">{description}</p>
-    </motion.div>
-);
+const modules = [
+  {
+    icon: ScanLine,
+    title: "Crop disease scanner",
+    description:
+      "Upload or capture a leaf photo to review detected disease, confidence score, symptoms, and treatment guidance.",
+  },
+  {
+    icon: BookOpen,
+    title: "Crop and soil planning",
+    description:
+      "Enter soil NPK, pH, rainfall, and season to evaluate recommended crops, nutrient needs, and storage timing.",
+  },
+  {
+    icon: Cloud,
+    title: "Hyper-local weather",
+    description:
+      "GPS-based current conditions, 5-day forecast, spraying wind checks, and email alerts for severe weather.",
+  },
+  {
+    icon: Plane,
+    title: "Drone and sprayer booking",
+    description:
+      "Schedule aerial drone or motorized pump spraying with server-calculated pricing and live operator status updates.",
+  },
+  {
+    icon: ShoppingCart,
+    title: "Direct farmer marketplace",
+    description:
+      "List upcoming harvest batches, receive retail and bulk contract orders, and track fulfillment directly with buyers.",
+  },
+  {
+    icon: ShieldCheck,
+    title: "Origin traceability",
+    description:
+      "Document sowing, input, harvest, and packaging milestones alongside OpenStreetMap farm coordinates and live delivery routes.",
+  },
+];
+
+const capabilities = [
+  { figure: "2", label: "Languages", detail: "English and Telugu interface" },
+  { figure: "3", label: "Portals", detail: "Farmer, buyer, and operator" },
+  { figure: "12", label: "Modules", detail: "Diagnostics to live delivery" },
+  { figure: "IST", label: "Local context", detail: "Indian regions, crops, and ₹ pricing" },
+];
+
+const previewOrders = [
+  { id: "ORD-801", crop: "Sona Masoori Rice", qty: "120 kg", rate: "₹55/kg", status: "Out for delivery" },
+  { id: "ORD-804", crop: "Organic Cotton Bales", qty: "80 kg", rate: "₹120/kg", status: "Accepted" },
+  { id: "BLK-901", crop: "Sharbati Wheat", qty: "500 kg", rate: "₹42/kg", status: "Packed" },
+];
 
 const Landing = () => {
-    const { language, toggleLanguage, t } = useLanguage();
-    const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
-        e.preventDefault();
-        const element = document.getElementById(id);
-        if (element) {
-            const navHeight = 80;
-            const elementPosition = element.getBoundingClientRect().top;
-            const offsetPosition = elementPosition + window.scrollY - navHeight;
+  const { language, toggleLanguage } = useLanguage();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-            window.scrollTo({
-                top: offsetPosition,
-                behavior: "smooth"
-            });
-        }
-    };
+  const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
+    e.preventDefault();
+    setMobileMenuOpen(false);
+    const element = document.getElementById(id);
+    if (element) {
+      const navHeight = 64;
+      const top = element.getBoundingClientRect().top + window.scrollY - navHeight;
+      window.scrollTo({ top, behavior: "smooth" });
+    }
+  };
 
-    return (
-        <div className="min-h-screen bg-background text-foreground overflow-hidden font-sans">
-            {/* Navigation */}
-            <nav className="fixed top-0 left-0 right-0 z-50 bg-background/80 backdrop-blur-md border-b border-border/50">
-                <div className="container mx-auto px-3 sm:px-6 h-16 sm:h-20 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-primary to-agri-teal flex items-center justify-center shadow-lg shadow-primary/20 shrink-0">
-                            <Leaf className="w-5 h-5 sm:w-6 sm:h-6 text-primary-foreground" />
-                        </div>
-                        <span className="text-xl sm:text-2xl font-bold font-['Space_Grotesk'] tracking-tight">AgroSmart<span className="text-primary">AI</span></span>
-                    </div>
-                    <div className="hidden md:flex items-center gap-8 font-medium">
-                        <a href="#features" onClick={(e) => scrollToSection(e, 'features')} className="text-muted-foreground hover:text-foreground transition-colors">Features</a>
-                        <a href="#how-it-works" onClick={(e) => scrollToSection(e, 'how-it-works')} className="text-muted-foreground hover:text-foreground transition-colors">Impact</a>
-                        <a href="#getting-started" onClick={(e) => scrollToSection(e, 'getting-started')} className="text-muted-foreground hover:text-foreground transition-colors">Get Started</a>
-                    </div>
-                    <div className="flex items-center gap-2 sm:gap-4">
-                        <button 
-                            onClick={toggleLanguage} 
-                            className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border border-border bg-card/60 hover:bg-accent text-xs font-medium transition-all shadow-xs h-8 sm:h-9"
-                            title="Switch Language / భాష మార్చండి"
-                        >
-                            <Globe className="w-3.5 h-3.5 text-primary shrink-0" />
-                            <span className="hidden sm:inline">
-                                <span className={language === "en" ? "font-bold text-primary" : "text-muted-foreground"}>English</span>
-                                <span className="text-muted-foreground/40 mx-1">|</span>
-                                <span className={language === "te" ? "font-bold text-primary" : "text-muted-foreground"}>తెలుగు</span>
-                            </span>
-                            <span className="sm:hidden font-semibold text-primary text-[11px]">
-                                {language === "en" ? "EN" : "తె"}
-                            </span>
-                        </button>
-                        <Link to="/auth/login">
-                            <Button variant="ghost" className="hidden sm:inline-flex rounded-full text-xs sm:text-sm h-8 sm:h-9">Sign In</Button>
-                        </Link>
-                        <Link to="/auth/register">
-                            <Button className="rounded-full shadow-lg shadow-primary/20 hover:shadow-primary/30 transition-shadow text-xs sm:text-sm h-8 sm:h-9 px-3 sm:px-4">Get Started</Button>
-                        </Link>
-                    </div>
-                </div>
-            </nav>
+  return (
+    <div className="min-h-screen bg-background text-foreground flex flex-col">
+      {/* Navigation */}
+      <header className="sticky top-0 z-40 h-16 bg-card/95 backdrop-blur-sm border-b border-border">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-4">
+          <Link to="/" className="shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg">
+            <BrandMark size="sm" />
+          </Link>
 
-            {/* Hero Section */}
-            <section className="relative z-0 pt-28 pb-16 sm:pt-32 sm:pb-20 md:pt-48 md:pb-32 px-4 sm:px-6 min-h-[90vh] flex items-center justify-center overflow-hidden">
-                {/* Background Image & Overlays */}
-                <div className="absolute inset-0 -z-20">
-                    <img
-                        src={BgImage}
-                        alt="Smart Farm Background"
-                        className="w-full h-full object-cover"
-                    />
-                </div>
+          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-8 text-sm">
+            <a
+              href="#features"
+              onClick={(e) => scrollToSection(e, "features")}
+              className="text-muted-foreground hover:text-foreground transition-colors duration-150 whitespace-nowrap"
+            >
+              Modules
+            </a>
+            <a
+              href="#overview"
+              onClick={(e) => scrollToSection(e, "overview")}
+              className="text-muted-foreground hover:text-foreground transition-colors duration-150 whitespace-nowrap"
+            >
+              Platform
+            </a>
+            <a
+              href="#get-started"
+              onClick={(e) => scrollToSection(e, "get-started")}
+              className="text-muted-foreground hover:text-foreground transition-colors duration-150 whitespace-nowrap"
+            >
+              Get started
+            </a>
+          </nav>
 
-                {/* Subtle Gradient Overlay covering the image */}
-                <div className="absolute inset-0 bg-background/20 dark:bg-background/40 bg-gradient-to-b from-background/10 via-background/40 to-background -z-10"></div>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-border bg-background hover:bg-muted text-xs text-muted-foreground transition-colors duration-150 whitespace-nowrap"
+              title="Switch language / భాష మార్చండి"
+              aria-label="Switch language"
+            >
+              <Globe className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+              <span className="hidden sm:inline">
+                <span className={language === "en" ? "font-medium text-foreground" : ""}>EN</span>
+                <span className="text-border mx-1">/</span>
+                <span className={language === "te" ? "font-medium text-foreground" : ""}>తెలుగు</span>
+              </span>
+              <span className="sm:hidden font-medium text-foreground">
+                {language === "en" ? "EN" : "తె"}
+              </span>
+            </button>
 
-                {/* Glow effects */}
-                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] sm:w-[600px] h-[300px] sm:h-[600px] bg-primary/10 rounded-full blur-[120px] -z-10 pointer-events-none" />
-                <div className="absolute top-0 right-0 w-[200px] sm:w-[400px] h-[200px] sm:h-[400px] bg-blue-500/5 rounded-full blur-[100px] -z-10 pointer-events-none" />
+            <Link
+              to="/auth/login"
+              className="hidden sm:inline-flex items-center h-9 px-3 text-sm text-muted-foreground hover:text-foreground transition-colors duration-150 whitespace-nowrap"
+            >
+              Sign in
+            </Link>
 
-                <div className="container mx-auto text-center max-w-5xl relative z-10 pt-6 sm:pt-10">
-                    <motion.div
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.5 }}
-                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary border border-primary/20 mb-6 sm:mb-8 text-xs sm:text-sm"
-                    >
-                        <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                        <span className="font-medium">The Future of Agriculture is Here</span>
-                    </motion.div>
+            <Button asChild size="sm" className="hidden sm:inline-flex whitespace-nowrap">
+              <Link to="/auth/register">Create account</Link>
+            </Button>
 
-                    <motion.h1
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.5, delay: 0.1 }}
-                        className="text-3xl sm:text-5xl md:text-7xl font-extrabold tracking-tight mb-6 sm:mb-8 leading-tight font-['Space_Grotesk'] text-balance drop-shadow-sm"
-                    >
-                        Transforming Agriculture with <br className="hidden md:block" />
-                        <span className="agri-gradient-text">Data-Driven Intelligence</span>
-                    </motion.h1>
-
-                    <motion.p
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.5, delay: 0.2 }}
-                        className="text-base sm:text-xl md:text-2xl text-foreground/80 mb-8 sm:mb-12 max-w-3xl mx-auto text-balance font-medium drop-shadow-[0_1px_1px_rgba(255,255,255,0.8)] dark:drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]"
-                    >
-                        A complete ecosystem combining real-time crop analysis, market demand analytics, and predictive AI to maximize your yield and profit.
-                    </motion.p>
-
-                    <motion.div
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.5, delay: 0.3 }}
-                        className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 w-full max-w-md mx-auto sm:max-w-none"
-                    >
-                        <Link to="/auth/register" className="w-full sm:w-auto">
-                            <Button size="lg" className="rounded-full w-full sm:w-auto px-6 sm:px-8 h-12 sm:h-14 text-base sm:text-lg shadow-xl shadow-primary/20 hover:scale-105 transition-all group">
-                                Start Farming Smarter
-                                <ArrowRight className="ml-2 w-4 h-4 sm:w-5 sm:h-5 group-hover:translate-x-1 transition-transform" />
-                            </Button>
-                        </Link>
-                        <Link to="/auth/login" className="w-full sm:w-auto">
-                            <Button size="lg" variant="outline" className="rounded-full w-full sm:w-auto px-6 sm:px-8 h-12 sm:h-14 text-base sm:text-lg hover:bg-secondary">
-                                View Demo
-                            </Button>
-                        </Link>
-                    </motion.div>
-                </div>
-            </section>
-
-            {/* Features Showcase */}
-            <section id="features" className="py-24 bg-card/50 relative border-t border-border/50">
-                <div className="container mx-auto px-6">
-                    <div className="text-center mb-16 max-w-3xl mx-auto">
-                        <h2 className="text-3xl md:text-5xl font-bold mb-6 font-['Space_Grotesk']">Powerful Tools at Your Fingertips</h2>
-                        <p className="text-muted-foreground text-lg">Everything you need to manage your farm efficiently, predict supply and demand, and make data-driven decisions.</p>
-                    </div>
-
-                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-                        <FeatureCard
-                            icon={Sprout}
-                            title="Crop Analysis & Guidance"
-                            description="Upload images of your crops to instantly detect diseases, pests, and get AI-powered treatment recommendations."
-                            delay={0.1}
-                        />
-                        <FeatureCard
-                            icon={ShoppingCart}
-                            title="Direct Marketplace & Orders"
-                            description="Connect directly with verified wholesale buyers, manage bulk contract requests, and track fulfillment seamlessly."
-                            delay={0.2}
-                        />
-                        <FeatureCard
-                            icon={Sun}
-                            title="Hyper-Local Weather"
-                            description="Get micro-climate predictions and optimal time windows for sowing, irrigation, and harvesting."
-                            delay={0.3}
-                        />
-                        <FeatureCard
-                            icon={Cpu}
-                            title="Predictive AI Models"
-                            description="Advanced machine learning engines that process historical and real-time farm data to optimize growth."
-                            delay={0.4}
-                        />
-                        <FeatureCard
-                            icon={Users}
-                            title="Direct Marketplace"
-                            description="Connect directly with consumers and bulk buyers. Eliminate middlemen and maximize your profits."
-                            delay={0.5}
-                        />
-                        <FeatureCard
-                            icon={Shield}
-                            title="Secure Traceability"
-                            description="Blockchain-inspired product tracking ensuring quality, trust, and transparency from farm to fork."
-                            delay={0.6}
-                        />
-                    </div>
-                </div>
-            </section>
-
-            {/* Stats Section */}
-            <section id="how-it-works" className="py-16 sm:py-24 relative overflow-hidden bg-primary text-primary-foreground">
-                <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'radial-gradient(circle at center, #ffffff 1px, transparent 1px)', backgroundSize: '24px 24px' }}></div>
-                <div className="container mx-auto px-4 sm:px-6 relative z-10">
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-8 text-center border-y border-primary-foreground/20 py-8 sm:py-12">
-                        {[
-                            { number: '50K+', label: 'Active Farmers' },
-                            { number: '98%', label: 'Prediction Accuracy' },
-                            { number: '$12M+', label: 'Added Value' },
-                            { number: '24/7', label: 'AI Support' },
-                        ].map((stat, i) => (
-                            <motion.div
-                                key={i}
-                                initial={{ opacity: 0, scale: 0.9 }}
-                                whileInView={{ opacity: 1, scale: 1 }}
-                                viewport={{ once: true }}
-                                transition={{ delay: i * 0.1 }}
-                                className="flex flex-col items-center p-2"
-                            >
-                                <div className="text-3xl sm:text-4xl md:text-5xl font-black mb-1 sm:mb-2 font-['Space_Grotesk']">{stat.number}</div>
-                                <div className="text-primary-foreground/80 font-medium text-xs sm:text-base md:text-lg">{stat.label}</div>
-                            </motion.div>
-                        ))}
-                    </div>
-                </div>
-            </section>
-
-            {/* CTA Section */}
-            <section id="getting-started" className="py-16 sm:py-24 md:py-32 relative">
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <div className="w-full max-w-5xl h-full bg-primary/5 blur-[100px] rounded-full" />
-                </div>
-                <div className="container mx-auto px-4 sm:px-6 text-center">
-                    <motion.div
-                        initial={{ opacity: 0, y: 20 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true }}
-                        className="max-w-4xl mx-auto bg-card rounded-2xl md:rounded-[3rem] p-6 sm:p-12 md:p-20 shadow-2xl border border-border relative overflow-hidden card-shadow-hover"
-                    >
-                        <div className="absolute top-0 left-0 w-full h-2 agri-gradient" />
-
-                        <h2 className="text-2xl sm:text-4xl md:text-5xl font-bold mb-4 sm:mb-6 font-['Space_Grotesk']">Ready to Transform Your Farm?</h2>
-                        <p className="text-sm sm:text-lg md:text-xl text-muted-foreground mb-8 sm:mb-10 max-w-2xl mx-auto">
-                            Join thousands of forward-thinking farmers who are already using AgroSmart AI to increase their yield and secure their future.
-                        </p>
-                        <Link to="/auth/register" className="w-full sm:w-auto inline-block">
-                            <Button size="lg" className="rounded-full w-full sm:w-auto px-6 sm:px-12 h-12 sm:h-16 text-base sm:text-xl shadow-xl shadow-primary/20 hover:scale-105 transition-transform bg-primary hover:bg-primary/90 text-primary-foreground">
-                                Create Free Account
-                            </Button>
-                        </Link>
-                    </motion.div>
-                </div>
-            </section>
-
-            {/* Footer */}
-            <footer className="bg-card border-t border-border py-8 sm:py-12">
-                <div className="container mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 sm:gap-6 text-center sm:text-left">
-                    <div className="flex items-center gap-2">
-                        <Leaf className="w-5 h-5 sm:w-6 sm:h-6 text-primary" />
-                        <span className="text-lg sm:text-xl font-bold font-['Space_Grotesk'] tracking-tight">AgroSmart<span className="text-primary">AI</span></span>
-                    </div>
-                    <p className="text-muted-foreground text-xs sm:text-sm">© {(new Date()).getFullYear()} AgroSmart AI Platform. All rights reserved.</p>
-                    <div className="flex gap-4 sm:gap-6">
-                        <a href="#" className="text-muted-foreground hover:text-primary transition-colors text-xs sm:text-sm font-medium">Privacy</a>
-                        <a href="#" className="text-muted-foreground hover:text-primary transition-colors text-xs sm:text-sm font-medium">Terms</a>
-                        <a href="#" className="text-muted-foreground hover:text-primary transition-colors text-xs sm:text-sm font-medium">Contact</a>
-                    </div>
-                </div>
-            </footer>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden touch-target flex items-center justify-center rounded-lg hover:bg-muted text-foreground transition-colors duration-150 -mr-2"
+            >
+              <Menu className="w-5 h-5" strokeWidth={1.5} />
+            </button>
+          </div>
         </div>
-    );
+      </header>
+
+      {/* Mobile navigation sheet */}
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetContent side="right" className="w-[280px] p-5 flex flex-col bg-card border-border">
+          <SheetHeader className="pb-4 border-b border-border text-left">
+            <SheetTitle className="sr-only">Navigation menu</SheetTitle>
+            <BrandMark size="sm" />
+          </SheetHeader>
+          <nav className="flex flex-col gap-1 py-4 text-[15px]">
+            <a
+              href="#features"
+              onClick={(e) => scrollToSection(e, "features")}
+              className="h-11 px-3 rounded-lg flex items-center text-foreground hover:bg-muted transition-colors duration-150"
+            >
+              Modules
+            </a>
+            <a
+              href="#overview"
+              onClick={(e) => scrollToSection(e, "overview")}
+              className="h-11 px-3 rounded-lg flex items-center text-foreground hover:bg-muted transition-colors duration-150"
+            >
+              Platform
+            </a>
+            <a
+              href="#get-started"
+              onClick={(e) => scrollToSection(e, "get-started")}
+              className="h-11 px-3 rounded-lg flex items-center text-foreground hover:bg-muted transition-colors duration-150"
+            >
+              Get started
+            </a>
+          </nav>
+          <div className="mt-auto pt-4 border-t border-border flex flex-col gap-2">
+            <Button asChild variant="outline" className="w-full h-11">
+              <Link to="/auth/login" onClick={() => setMobileMenuOpen(false)}>
+                Sign in
+              </Link>
+            </Button>
+            <Button asChild className="w-full h-11">
+              <Link to="/auth/register" onClick={() => setMobileMenuOpen(false)}>
+                Create account
+              </Link>
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <main className="flex-1">
+        {/* Scene Hero */}
+        <section className="relative isolate overflow-hidden border-b border-border">
+          <div className="absolute inset-0 z-0">
+            <img
+              src={heroField}
+              alt="Morning sunlight over Indian paddy fields with a spray drone and solar weather station"
+              width={1500}
+              height={1000}
+              fetchPriority="high"
+              className="w-full h-full object-cover object-center"
+            />
+          </div>
+          {/* Calm warm-stone scrim keeping text legible in light and dark themes */}
+          <div
+            className="absolute inset-0 z-[1] bg-gradient-to-r from-[#f7f5f0]/95 via-[#f7f5f0]/75 to-[#f7f5f0]/15 dark:from-[#161816]/95 dark:via-[#161816]/80 dark:to-[#161816]/25"
+          />
+          <div className="absolute inset-x-0 bottom-0 h-32 z-[1] bg-gradient-to-t from-background to-transparent" />
+
+          <div className="relative z-10 max-w-[1280px] mx-auto px-4 sm:px-6 pt-16 sm:pt-24 lg:pt-28 pb-0">
+            <div className="max-w-2xl animate-fade-in">
+              <p className="meta-mono text-xs text-muted-foreground mb-4 flex items-center gap-2">
+                <MapPin className="w-3.5 h-3.5 text-primary" strokeWidth={1.5} />
+                <span>15.77°N, 78.05°E — Built for Indian agriculture</span>
+              </p>
+
+              <h1 className="text-[36px] sm:text-[52px] lg:text-[60px] font-medium leading-[1.06] tracking-[-0.028em] text-foreground text-balance">
+                Farm operations and direct trade in one field ledger
+              </h1>
+
+              <p className="mt-5 text-base sm:text-lg text-secondary-foreground/85 leading-relaxed max-w-[540px]">
+                Monitor crop health from leaf photos, plan irrigation and nutrients with local weather, schedule spray operators, and sell harvest batches directly to buyers.
+              </p>
+
+              <div className="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <Button asChild size="lg" className="h-12 px-6 text-[15px]">
+                  <Link to="/auth/register">
+                    Create account
+                    <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
+                  </Link>
+                </Button>
+                <Button asChild size="lg" variant="outline" className="h-12 px-6 text-[15px] bg-card/90">
+                  <Link to="/auth/login">Sign in to demo</Link>
+                </Button>
+              </div>
+            </div>
+
+            {/* Product Preview rising from bottom edge */}
+            <div className="mt-14 sm:mt-16 rounded-t-2xl border border-b-0 border-border bg-card shadow-[0_8px_32px_rgba(24,28,25,0.08)] overflow-hidden">
+              <div className="h-11 px-4 sm:px-5 border-b border-border bg-surface-deep flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2 min-w-0">
+                  <BrandMark size="sm" subtitle={undefined} wordmarkClassName="text-xs" />
+                  <span className="text-border hidden sm:inline">/</span>
+                  <span className="text-xs text-muted-foreground hidden sm:inline">Farmer dashboard preview</span>
+                </div>
+                <span className="meta-mono text-[11px] text-muted-foreground shrink-0">Kurnool, Andhra Pradesh</span>
+              </div>
+
+              <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+                {/* Summary row */}
+                <div className="lg:col-span-8 space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {[
+                      { label: "Registered crops", value: "2" },
+                      { label: "Active orders", value: "3" },
+                      { label: "Spray slot", value: "07:00 IST" },
+                      { label: "Current temp", value: "30°C" },
+                    ].map((metric) => (
+                      <div key={metric.label} className="rounded-lg border border-border bg-background p-3">
+                        <p className="text-xs text-muted-foreground">{metric.label}</p>
+                        <p className="mt-1 text-lg sm:text-xl font-medium tabular-nums text-foreground">
+                          {metric.value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Ledger table preview */}
+                  <div className="rounded-lg border border-border overflow-x-auto">
+                    <table className="w-full text-left text-xs sm:text-[13px] min-w-[440px]">
+                      <thead>
+                        <tr className="border-b border-border bg-background text-muted-foreground">
+                          <th className="py-2.5 px-3 font-medium">Order</th>
+                          <th className="py-2.5 px-3 font-medium">Crop</th>
+                          <th className="py-2.5 px-3 font-medium text-right">Quantity</th>
+                          <th className="py-2.5 px-3 font-medium text-right">Rate</th>
+                          <th className="py-2.5 px-3 font-medium text-right">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {previewOrders.map((row) => (
+                          <tr key={row.id} className="bg-card">
+                            <td className="py-2.5 px-3 meta-mono text-muted-foreground">{row.id}</td>
+                            <td className="py-2.5 px-3 text-foreground font-medium">{row.crop}</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums text-muted-foreground">{row.qty}</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums text-foreground">{row.rate}</td>
+                            <td className="py-2.5 px-3 text-right text-primary">{row.status}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Right moment: Field diagnostic summary */}
+                <div className="lg:col-span-4 rounded-lg border border-border bg-background p-4 flex flex-col justify-between gap-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-border">
+                      <span className="text-xs font-medium text-foreground">Sample leaf scan output</span>
+                      <span className="meta-mono text-[11px] text-primary">Advisory</span>
+                    </div>
+                    <p className="mt-3 text-sm font-medium text-foreground">Early leaf blight check</p>
+                    <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
+                      Upload a clear leaf photo inside the Crop Scanner to receive live pathology results, symptoms, and treatment steps.
+                    </p>
+                  </div>
+                  <div className="space-y-2 pt-3 border-t border-border text-xs">
+                    {[
+                      "JPEG, PNG, or WebP compressed locally",
+                      "Symptoms and prevention checklist",
+                      "English and Telugu voice readouts",
+                    ].map((line) => (
+                      <div key={line} className="flex items-center gap-2 text-muted-foreground">
+                        <Check className="w-3.5 h-3.5 text-primary shrink-0" strokeWidth={1.75} />
+                        <span>{line}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Modules Grid */}
+        <section id="features" className="py-20 sm:py-24 px-4 sm:px-6 border-b border-border">
+          <div className="max-w-[1280px] mx-auto">
+            <div className="max-w-xl mb-12">
+              <p className="meta-mono text-xs text-muted-foreground mb-2">Modules</p>
+              <h2 className="text-2xl sm:text-4xl font-medium tracking-[-0.02em] text-foreground">
+                Six core workflows from field prep to delivery
+              </h2>
+              <p className="mt-3 text-[15px] text-muted-foreground leading-relaxed">
+                Every tool shares one account and syncs across farmer, buyer, and spray-operator views.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              {modules.map((mod) => (
+                <div
+                  key={mod.title}
+                  className="rounded-xl border border-border bg-card p-6 card-shadow flex flex-col gap-3"
+                >
+                  <div className="w-9 h-9 rounded-lg border border-border bg-background flex items-center justify-center text-primary">
+                    <mod.icon className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                  </div>
+                  <h3 className="text-base font-medium text-foreground">{mod.title}</h3>
+                  <p className="text-sm text-muted-foreground leading-relaxed">{mod.description}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Platform facts band (verifiable facts only — no inflated claims) */}
+        <section id="overview" className="py-16 sm:py-20 px-4 sm:px-6 bg-surface-deep border-b border-border">
+          <div className="max-w-[1280px] mx-auto">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
+              {capabilities.map((item) => (
+                <div key={item.label} className="space-y-1">
+                  <p className="text-3xl sm:text-4xl font-medium tracking-[-0.025em] tabular-nums text-foreground">
+                    {item.figure}
+                  </p>
+                  <p className="text-sm font-medium text-foreground">{item.label}</p>
+                  <p className="text-xs text-muted-foreground">{item.detail}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Getting Started */}
+        <section id="get-started" className="py-20 sm:py-24 px-4 sm:px-6">
+          <div className="max-w-[1280px] mx-auto">
+            <div className="rounded-2xl border border-border bg-card p-6 sm:p-10 lg:p-12 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+              <div className="max-w-xl">
+                <h2 className="text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-foreground">
+                  Start with a farmer or buyer account
+                </h2>
+                <p className="mt-2 text-[15px] text-muted-foreground leading-relaxed">
+                  Register with email verification or open the sign-in screen to try the pre-configured farmer and consumer demo accounts.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-3 shrink-0">
+                <Button asChild size="lg" className="h-11 px-6">
+                  <Link to="/auth/register">Create account</Link>
+                </Button>
+                <Button asChild size="lg" variant="outline" className="h-11 px-6">
+                  <Link to="/auth/login">Sign in</Link>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Footer — extra bottom/right padding keeps Voice Assistant FAB clear of links at all widths */}
+      <footer className="border-t border-border bg-card">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 sm:pr-24 pt-8 pb-24 sm:py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left">
+          <BrandMark size="sm" />
+          <p className="text-xs text-muted-foreground">
+            © {new Date().getFullYear()} AgroSmart AI. All rights reserved.
+          </p>
+          <div className="flex items-center gap-6 text-xs text-muted-foreground">
+            <a
+              href="#features"
+              onClick={(e) => scrollToSection(e, "features")}
+              className="hover:text-foreground transition-colors duration-150"
+            >
+              Modules
+            </a>
+            <Link to="/auth/login" className="hover:text-foreground transition-colors duration-150">
+              Sign in
+            </Link>
+            <Link to="/auth/register" className="hover:text-foreground transition-colors duration-150">
+              Register
+            </Link>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
 };
 
 export default Landing;

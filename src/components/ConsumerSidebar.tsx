@@ -1,23 +1,46 @@
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
-  LayoutDashboard, Store, TrendingUp, Package,
-  ShieldCheck, ShoppingCart, User, Users, Wheat, LogOut, Plane
+  LayoutDashboard,
+  Store,
+  TrendingUp,
+  Package,
+  ShieldCheck,
+  ShoppingCart,
+  User,
+  Users,
+  Wheat,
+  LogOut,
+  Plane,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useLanguage } from "@/hooks/useLanguage";
-import { Button } from "@/components/ui/button";
 
-const navItems = [
-  { to: "/consumer/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/consumer/farmers", label: "Farmers", icon: Users },
-  { to: "/consumer/market", label: "Agri Market", icon: Wheat },
-  { to: "/consumer/marketplace", label: "Marketplace", icon: Store },
-  { to: "/consumer/demand", label: "Demand & Trends", icon: TrendingUp },
-  { to: "/consumer/bulk", label: "Bulk Orders", icon: Package },
-  { to: "/consumer/spray-bookings", label: "Spray Operator", icon: Plane },
-  { to: "/consumer/traceability", label: "Traceability", icon: ShieldCheck },
-  { to: "/consumer/orders", label: "My Orders", icon: ShoppingCart },
-  { to: "/consumer/profile", label: "Profile", icon: User },
+const navSections = [
+  {
+    label: "Overview",
+    items: [
+      { to: "/consumer/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { to: "/consumer/demand", label: "Demand & Trends", icon: TrendingUp },
+    ],
+  },
+  {
+    label: "Marketplace",
+    items: [
+      { to: "/consumer/marketplace", label: "Marketplace", icon: Store },
+      { to: "/consumer/market", label: "Agri Market", icon: Wheat },
+      { to: "/consumer/farmers", label: "Farmers", icon: Users },
+      { to: "/consumer/bulk", label: "Bulk Orders", icon: Package },
+    ],
+  },
+  {
+    label: "Orders & operations",
+    items: [
+      { to: "/consumer/orders", label: "My Orders", icon: ShoppingCart },
+      { to: "/consumer/traceability", label: "Traceability", icon: ShieldCheck },
+      { to: "/consumer/spray-bookings", label: "Spray Operator", icon: Plane },
+      { to: "/consumer/profile", label: "Profile", icon: User },
+    ],
+  },
 ];
 
 interface ConsumerSidebarProps {
@@ -38,53 +61,72 @@ const ConsumerSidebar = ({ isMobile = false, onClose }: ConsumerSidebarProps) =>
   };
 
   const handleLinkClick = () => {
-    if (isMobile && onClose) {
-      onClose();
-    }
+    if (isMobile && onClose) onClose();
   };
 
   const content = (
     <>
-      <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
-        {navItems.map((item) => {
-          const isActive = location.pathname === item.to;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              onClick={handleLinkClick}
-              className={`flex items-center gap-3 px-3.5 py-3 sm:py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                isActive
-                  ? "bg-accent text-foreground font-semibold shadow-2xs"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              <item.icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t(item.label)}</span>
-              {isActive && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-foreground shrink-0" />}
-            </NavLink>
-          );
-        })}
-      </div>
-      <div className="pt-3 border-t border-border mt-2">
-        <Button
-          variant="ghost"
+      <nav aria-label="Consumer navigation" className="flex-1 overflow-y-auto pr-1">
+        {navSections.map((section, idx) => (
+          <div key={section.label} className={idx === 0 ? "" : "mt-6"}>
+            <p className="px-3 mb-2 text-xs font-normal text-muted-foreground">
+              {t(section.label)}
+            </p>
+            <div className="space-y-1">
+              {section.items.map((item) => {
+                const isActive = location.pathname === item.to;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    onClick={handleLinkClick}
+                    className={`group flex items-center gap-2.5 px-3 rounded-lg text-[14px] transition-colors duration-150 ${
+                      isMobile ? "h-11" : "h-9"
+                    } ${
+                      isActive
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium border border-border shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none"
+                        : "text-sidebar-foreground font-normal border border-transparent hover:bg-background/70 hover:text-foreground"
+                    }`}
+                  >
+                    <item.icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
+                      }`}
+                      strokeWidth={1.5}
+                    />
+                    <span className="truncate">{t(item.label)}</span>
+                    {isActive && (
+                      <span className="ml-auto w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
+                    )}
+                  </NavLink>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      <div className="pt-3 mt-4 border-t border-sidebar-border">
+        <button
+          type="button"
           onClick={handleLogout}
-          className="w-full justify-start gap-3 text-muted-foreground hover:text-destructive h-10 px-3.5"
+          className={`flex items-center gap-2.5 w-full px-3 rounded-lg text-[14px] text-muted-foreground hover:text-destructive hover:bg-destructive/5 transition-colors duration-150 ${
+            isMobile ? "h-11" : "h-9"
+          }`}
         >
-          <LogOut className="w-4 h-4 shrink-0" />
+          <LogOut className="w-4 h-4 shrink-0" strokeWidth={1.5} />
           <span>{t("Logout")}</span>
-        </Button>
+        </button>
       </div>
     </>
   );
 
   if (isMobile) {
-    return <div className="flex flex-col h-full py-2">{content}</div>;
+    return <div className="flex flex-col h-full">{content}</div>;
   }
 
   return (
-    <aside className="hidden lg:flex w-52 min-h-[calc(100vh-3.5rem)] bg-card border-r border-border flex-col py-4 px-3 shrink-0">
+    <aside className="hidden lg:flex w-60 min-h-[calc(100vh-3.5rem)] sticky top-14 self-start max-h-[calc(100vh-3.5rem)] bg-sidebar border-r border-sidebar-border flex-col p-4 shrink-0">
       {content}
     </aside>
   );
