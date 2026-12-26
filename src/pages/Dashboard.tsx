@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { ArrowRight, MapPin } from "lucide-react";
 import { AgriLoader } from "@/components/ui/agri-loader";
+import { contextService } from "@/services/voice/ContextService";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -101,6 +102,15 @@ const Dashboard = () => {
       supabase.removeChannel(channel);
     };
   }, [user]);
+
+  useEffect(() => {
+    if (!loading) {
+      contextService.setScreenData("dashboard", {
+        ...stats,
+        recentOrders: orders.slice(0, 5),
+      });
+    }
+  }, [loading, stats, orders]);
 
   const statusBreakdown = useMemo(() => {
     const stages = [

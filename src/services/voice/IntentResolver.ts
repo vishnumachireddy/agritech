@@ -61,7 +61,7 @@ export class IntentResolver {
   ): Promise<ResolvedIntent> {
     const text = rawText.trim();
     const lower = text.toLowerCase();
-    const lang = context.language;
+    const lang: "en" | "te" = /[\u0C00-\u0C7F]/.test(text) ? "te" : context.language;
 
     // 1. Check for Pending Confirmation ("yes" / "confirm" / "సరే" vs "no" / "cancel" / "వద్దు")
     if (context.pendingAction) {
@@ -154,15 +154,24 @@ export class IntentResolver {
       };
     }
 
-    // 5. Context: Explain this page / What can I do here?
+    // 5. Context: Live screen reading / Explain this page / What is showing here?
     if (
       lower.includes("explain this page") ||
       lower.includes("where am i") ||
       lower.includes("what is this page") ||
       lower.includes("help me understand") ||
       lower.includes("what should i do next") ||
-      lower.includes("ఈ పేజీ గురించి చెప్పు") ||
-      lower.includes("ఇక్కడ ఏం చేయాలి")
+      lower.includes("on my screen") ||
+      lower.includes("on screen") ||
+      lower.includes("read this page") ||
+      lower.includes("read screen") ||
+      lower.includes("what is showing") ||
+      lower.includes("current screen") ||
+      lower.includes("ఈ పేజీ గురించి") ||
+      lower.includes("ఈ పేజీలో") ||
+      lower.includes("స్క్రీన్") ||
+      lower.includes("ఇక్కడ ఏం") ||
+      lower.includes("చదువు")
     ) {
       const explanationEn = contextService.buildPageExplanation(context.currentPath, "en");
       const explanationTe = contextService.buildPageExplanation(context.currentPath, "te");
@@ -170,6 +179,36 @@ export class IntentResolver {
         type: "explain_page",
         spokenResponseEn: explanationEn,
         spokenResponseTe: explanationTe,
+      };
+    }
+
+    // 5b. Live Drone / Spray Booking History Query
+    if (
+      lower.includes("booking history") ||
+      lower.includes("drone history") ||
+      lower.includes("spray history") ||
+      lower.includes("how many bookings") ||
+      lower.includes("my bookings") ||
+      lower.includes("బుకింగ్ చరిత్ర") ||
+      lower.includes("బుకింగ్ హిస్టరీ") ||
+      lower.includes("డ్రోన్ బుకింగ్స్") ||
+      lower.includes("స్ప్రే బుకింగ్స్") ||
+      lower.includes("నా బుకింగ్స్")
+    ) {
+      if (lower.includes("open") || lower.includes("show") || lower.includes("go to") || lower.includes("తెరువు") || lower.includes("చూపించు")) {
+        const bData = await actionRegistry.fetchDroneBookingsData(context.userId);
+        return {
+          type: "navigate",
+          spokenResponseEn: `Opening booking history. You have ${bData.total} total spray bookings (${bData.active} active, ${bData.completed} completed, ${bData.rejected} rejected or cancelled).`,
+          spokenResponseTe: `డ్రోన్ బుకింగ్ చరిత్ర తెరుస్తున్నాను. మొత్తం ${bData.total} బుకింగ్స్ ఉన్నాయి: ${bData.active} యాక్టివ్, ${bData.completed} పూర్తయ్యాయి, ${bData.rejected} తిరస్కరించబడినవి లేదా రద్దయినవి.`,
+          targetPath: "/farmer/spray-booking/history",
+        };
+      }
+      const bData = await actionRegistry.fetchDroneBookingsData(context.userId);
+      return {
+        type: "explain_page",
+        spokenResponseEn: `You have ${bData.total} spray bookings: ${bData.pending} pending, ${bData.active} active, ${bData.completed} completed, and ${bData.rejected} rejected or cancelled.`,
+        spokenResponseTe: `మీకు మొత్తం ${bData.total} స్ప్రే బుకింగ్స్ ఉన్నాయి: ${bData.pending} పెండింగ్, ${bData.active} యాక్టివ్, ${bData.completed} పూర్తయ్యాయి, ${bData.rejected} తిరస్కరించబడినవి లేదా రద్దయినవి.`,
       };
     }
 
@@ -456,13 +495,31 @@ export class IntentResolver {
       };
     }
 
-    // 15. Read-Only: Live Weather Query
+    // 15. Read-Only: Live Weather Query (supports screen weather + "weather in <city>")
     if (
-      (lower.includes("weather") || lower.includes("rain") || lower.includes("temperature") ||
-       lower.includes("వాతావరణం") || lower.includes("వర్షం")) &&
-      !lower.includes("page") && !lower.includes("open") && !lower.includes("go to")
+      (lower.includes("weather") ||
+        lower.includes("rain") ||
+        lower.includes("temperature") ||
+        lower.includes("temp") ||
+        lower.includes("humidity") ||
+        lower.includes("wind") ||
+        lower.includes("forecast") ||
+        lower.includes("వాతావరణ") ||
+        lower.includes("వెదర్") ||
+        lower.includes("ఉష్ణోగ్రత") ||
+        lower.includes("వర్షం") ||
+        lower.includes("గాలి") ||
+        lower.includes("తేమ")) &&
+      !lower.includes("page") &&
+      !lower.includes("open") &&
+      !lower.includes("go to") &&
+      !lower.includes("తెరువు")
     ) {
-      const res = await actionRegistry.fetchWeather();
+      const inCityMatch = text.match(/\b(?:in|at|for)\s+([A-Za-z][A-Za-z\s]{1,30}?)(?:\?|$|\.|today|now|weather)/i);
+      const regionHint = inCityMatch?.[1]?.trim();
+      const res = await actionRegistry.fetchWeather(
+        regionHint ? { region: regionHint, preferScreen: false } : { preferScreen: true }
+      );
       return {
         type: "query_weather",
         spokenResponseEn: res.messageEn,
@@ -560,21 +617,23 @@ export class IntentResolver {
       };
     }
 
-    // 21. Fallback: Agricultural Advisory via Groq LLM Backend
-    return await this.fallbackAgriculturalQuery(text, lang);
+    // 21. Fallback: Agricultural Advisory via Groq LLM Backend grounded in live screen context
+    return await this.fallbackAgriculturalQuery(text, lang, context.currentPath);
   }
 
   /**
-   * Calls the Groq-backed guidance endpoint for open agricultural questions.
+   * Calls the Groq-backed guidance endpoint grounded in the active screen's real live data.
    */
   private async fallbackAgriculturalQuery(
     question: string,
-    language: "en" | "te"
+    language: "en" | "te",
+    currentPath: string
   ): Promise<ResolvedIntent> {
+    const liveContext = contextService.buildLiveContextSnippet(currentPath);
     const formattedPrompt =
       language === "te"
-        ? `${question} (దయచేసి రైతులకు సులభంగా అర్థమయ్యే విధంగా సరళమైన తెలుగులో 2-3 వాక్యాలలో సమాధానం ఇవ్వండి)`
-        : `${question} (Please provide a concise, practical farming response under 40 words for voice reading)`;
+        ? `Current AgroSmart AI screen context:\n${liveContext}\n\nUser question: ${question}\n(పై లైవ్ స్క్రీన్ డేటాను ఉపయోగించి రైతులకు సులభంగా అర్థమయ్యే సరళమైన తెలుగులో 2-3 వాక్యాలలో ఖచ్చితమైన సమాధానం ఇవ్వండి.)`
+        : `Current AgroSmart AI screen context:\n${liveContext}\n\nUser question: ${question}\n(Answer accurately using the live screen data above when relevant. Keep it concise under 45 words for voice reading.)`;
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 4500);

@@ -30,47 +30,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { API_BASE } from "@/config";
-
-interface CurrentWeather {
-  temperature: number;
-  humidity: number;
-  wind_speed: number;
-  feels_like: number;
-  weather_code: number;
-  condition: string;
-}
-
-interface ForecastDay {
-  date: string;
-  temp_max: number;
-  temp_min: number;
-  precipitation: number;
-  wind_speed_max: number;
-  weather_code: number;
-  condition: string;
-}
-
-interface LocationDetails {
-  name: string;
-  formatted_location?: string;
-  village?: string | null;
-  city?: string | null;
-  mandal?: string | null;
-  district?: string | null;
-  state?: string | null;
-  country?: string;
-  latitude?: number;
-  longitude?: number;
-  detection_mode?: "exact_gps" | "manual";
-  verified?: boolean;
-  updated_at?: string;
-}
-
-interface WeatherData {
-  location: LocationDetails;
-  current: CurrentWeather;
-  forecast: ForecastDay[];
-}
+import { fetchLiveWeather, type WeatherData } from "@/services/weatherService";
+import { contextService } from "@/services/voice/ContextService";
 
 const INDIAN_REGIONS = [
   "Andhra Pradesh",
@@ -200,113 +161,63 @@ const Weather = () => {
       setError(null);
       setIsFallback(false);
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
-
       try {
-        const res = await fetch(`${API_BASE}/weather`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(params),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
+        const data: WeatherData = await fetchLiveWeather(params);
+        setWeather(data);
+        contextService.setScreenData("weather", data);
 
-        if (res.ok) {
-          const data: WeatherData = await res.json();
-          setWeather(data);
-          const updateTime = data.location?.updated_at
-            ? new Date(data.location.updated_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-            : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-          setLastUpdated(updateTime);
-          setLoading(false);
-
-          const hasHeavyPrecip = data.forecast?.some((d) => d.precipitation > 10) || data.current.weather_code >= 80;
-          const hasSevereWind = data.current.wind_speed > 35;
-          const hasExtremeHeat = data.current.temperature > 38;
-          const hasSuddenFrost = data.current.temperature < 10;
-
-          if (hasHeavyPrecip || hasSevereWind || hasExtremeHeat || hasSuddenFrost) {
-            const lastAuto = sessionStorage.getItem("last_weather_alert_time");
-            const now = Date.now();
-            if (!lastAuto || now - Number(lastAuto) > 15 * 60 * 1000) {
-              sessionStorage.setItem("last_weather_alert_time", String(now));
-              const title = hasHeavyPrecip
-                ? "Sudden Heavy Downpour & Rain Alert"
-                : hasSevereWind
-                ? "High Wind & Spray Hazard Warning"
-                : hasExtremeHeat
-                ? "Extreme Heatwave & Crop Stress Alert"
-                : "Sudden Cold & Frost Warning";
-              const advisory = hasHeavyPrecip
-                ? "Heavy rain detected near your farm coordinates. Open field drainage trenches and suspend pesticide spraying."
-                : hasSevereWind
-                ? "High winds exceed 35 km/h. Halt drone and tractor spraying to prevent chemical drift."
-                : hasExtremeHeat
-                ? "Thermal stress exceeds 38°C. Schedule drip irrigation during morning or evening."
-                : "Freezing temperature risk. Shield delicate nursery plants.";
-
-              handleTriggerAlert({
-                title,
-                type: hasHeavyPrecip ? "heavy_rain" : hasSevereWind ? "high_wind" : "heatwave",
-                severity: "CRITICAL",
-                condition: data.current.condition || "Severe Weather Change",
-                temp: data.current.temperature,
-                wind: data.current.wind_speed,
-                rain: data.forecast[0]?.precipitation || 12.0,
-                advisory,
-                isAuto: true,
-              });
-            }
-          }
-
-          return data;
-        } else {
-          throw new Error(`Backend returned status ${res.status}`);
-        }
-      } catch (err: any) {
-        clearTimeout(timeoutId);
-        console.warn("Backend weather fetch failed, showing clearly labeled fallback:", err);
-        setIsFallback(true);
-
-        const fallbackRegion = params.region || "Andhra Pradesh";
-        const fallbackData: WeatherData = {
-          location: {
-            name: params.lat ? `Coordinates (${params.lat.toFixed(4)}, ${params.lon?.toFixed(4)})` : fallbackRegion,
-            formatted_location: params.lat ? `GPS: ${params.lat.toFixed(4)}, ${params.lon?.toFixed(4)}` : fallbackRegion,
-            village: null,
-            city: params.lat ? null : fallbackRegion,
-            mandal: null,
-            district: null,
-            state: params.lat ? null : fallbackRegion,
-            country: "IN",
-            latitude: params.lat || 15.8281,
-            longitude: params.lon || 78.0373,
-            detection_mode: params.lat ? "exact_gps" : "manual",
-            verified: false,
-            updated_at: new Date().toISOString(),
-          },
-          current: {
-            temperature: 30.5,
-            humidity: 55,
-            wind_speed: 12.0,
-            feels_like: 32.0,
-            weather_code: 1,
-            condition: "Sunny / Clear",
-          },
-          forecast: [
-            { date: "Day 1", temp_max: 33, temp_min: 24, precipitation: 0, wind_speed_max: 14, weather_code: 1, condition: "Clear" },
-            { date: "Day 2", temp_max: 32, temp_min: 23, precipitation: 0.2, wind_speed_max: 12, weather_code: 2, condition: "Partly Cloudy" },
-            { date: "Day 3", temp_max: 31, temp_min: 22, precipitation: 1.5, wind_speed_max: 16, weather_code: 61, condition: "Light Rain" },
-            { date: "Day 4", temp_max: 30, temp_min: 23, precipitation: 0, wind_speed_max: 11, weather_code: 1, condition: "Sunny" },
-            { date: "Day 5", temp_max: 32, temp_min: 24, precipitation: 0, wind_speed_max: 10, weather_code: 1, condition: "Clear" },
-          ],
-        };
-
-        setWeather(fallbackData);
-        setLastUpdated(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+        const updateTime = data.location?.updated_at
+          ? new Date(data.location.updated_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        setLastUpdated(updateTime);
         setLoading(false);
-        return fallbackData;
+
+        const hasHeavyPrecip = data.forecast?.some((d) => d.precipitation > 10) || data.current.weather_code >= 80;
+        const hasSevereWind = data.current.wind_speed > 35;
+        const hasExtremeHeat = data.current.temperature > 38;
+        const hasSuddenFrost = data.current.temperature < 10;
+
+        if (hasHeavyPrecip || hasSevereWind || hasExtremeHeat || hasSuddenFrost) {
+          const lastAuto = sessionStorage.getItem("last_weather_alert_time");
+          const now = Date.now();
+          if (!lastAuto || now - Number(lastAuto) > 15 * 60 * 1000) {
+            sessionStorage.setItem("last_weather_alert_time", String(now));
+            const title = hasHeavyPrecip
+              ? "Sudden Heavy Downpour & Rain Alert"
+              : hasSevereWind
+              ? "High Wind & Spray Hazard Warning"
+              : hasExtremeHeat
+              ? "Extreme Heatwave & Crop Stress Alert"
+              : "Sudden Cold & Frost Warning";
+            const advisory = hasHeavyPrecip
+              ? "Heavy rain detected near your farm coordinates. Open field drainage trenches and suspend pesticide spraying."
+              : hasSevereWind
+              ? "High winds exceed 35 km/h. Halt drone and tractor spraying to prevent chemical drift."
+              : hasExtremeHeat
+              ? "Thermal stress exceeds 38°C. Schedule drip irrigation during morning or evening."
+              : "Freezing temperature risk. Shield delicate nursery plants.";
+
+            handleTriggerAlert({
+              title,
+              type: hasHeavyPrecip ? "heavy_rain" : hasSevereWind ? "high_wind" : "heatwave",
+              severity: "CRITICAL",
+              condition: data.current.condition || "Severe Weather Change",
+              temp: data.current.temperature,
+              wind: data.current.wind_speed,
+              rain: data.forecast[0]?.precipitation || 12.0,
+              advisory,
+              isAuto: true,
+            });
+          }
+        }
+
+        return data;
+      } catch (err: any) {
+        console.warn("Live weather fetch failed:", err);
+        setWeather(null);
+        setError(err?.message || "Unable to fetch live weather right now. Check your connection and retry.");
+        setLoading(false);
+        return null;
       }
     },
     []

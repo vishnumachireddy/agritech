@@ -33,6 +33,7 @@ const Fertilizer = lazy(() => import("./pages/Fertilizer"));
 const CropGuidance = lazy(() => import("./pages/CropGuidance"));
 const AgriChrono = lazy(() => import("./pages/AgriChrono"));
 const DroneBooking = lazy(() => import("./pages/DroneBooking"));
+const DroneBookingHistory = lazy(() => import("./pages/DroneBookingHistory"));
 const ProviderBookings = lazy(() => import("./pages/provider/ProviderBookings"));
 
 // Consumer pages
@@ -120,6 +121,7 @@ const App = () => (
                     <Route path="/farmer/crop-guidance" element={<FarmerRoute><CropGuidance /></FarmerRoute>} />
                     <Route path="/farmer/orders" element={<FarmerRoute><FarmerOrders /></FarmerRoute>} />
                     <Route path="/farmer/spray-booking" element={<FarmerRoute><DroneBooking /></FarmerRoute>} />
+                    <Route path="/farmer/spray-booking/history" element={<FarmerRoute><DroneBookingHistory /></FarmerRoute>} />
                     <Route path="/agri-chrono" element={<FarmerRoute><AgriChrono /></FarmerRoute>} />
 
                     {/* Consumer routes */}

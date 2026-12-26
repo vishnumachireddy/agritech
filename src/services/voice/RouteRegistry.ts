@@ -109,8 +109,26 @@ export const ROUTE_REGISTRY: RouteEntry[] = [
     ],
     descriptionEn: "Book verified precision agricultural drone or heavy pump spray services for pesticide and fertilizer application.",
     descriptionTe: "పురుగు మందులు మరియు ఎరువుల పిచికారీ కోసం ధృవీకరించబడిన డ్రోన్ లేదా పంప్ స్ప్రే సేవలను బుక్ చేసుకోండి.",
-    suggestedActionsEn: ["Book a drone for spraying", "View registered spray providers", "Check booking status"],
-    suggestedActionsTe: ["స్ప్రే కోసం డ్రోన్ బుక్ చేయండి", "స్ప్రే ప్రొవైడర్లను చూడండి", "బుకింగ్ స్థితి చూడండి"]
+    suggestedActionsEn: ["Book a drone for spraying", "View registered spray providers", "Open booking history"],
+    suggestedActionsTe: ["స్ప్రే కోసం డ్రోన్ బుక్ చేయండి", "స్ప్రే ప్రొవైడర్లను చూడండి", "బుకింగ్ హిస్టరీ తెరవండి"]
+  },
+  {
+    path: "/farmer/spray-booking/history",
+    titleEn: "Drone & Spray Booking History",
+    titleTe: "డ్రోన్ బుకింగ్ చరిత్ర",
+    role: "farmer",
+    keywordsEn: [
+      "booking history", "drone history", "spray history", "past bookings",
+      "drone booking history", "spray booking history", "all bookings"
+    ],
+    keywordsTe: [
+      "బుకింగ్ చరిత్ర", "బుకింగ్ హిస్టరీ", "డ్రోన్ చరిత్ర", "స్ప్రే చరిత్ర",
+      "పాత బుకింగ్స్", "నా బుకింగ్స్"
+    ],
+    descriptionEn: "Full-width history of all drone and pump spraying requests, operator details, costs, and statuses.",
+    descriptionTe: "మీ అన్ని డ్రోన్ మరియు పంప్ స్ప్రే బుకింగ్స్, ప్రొవైడర్ వివరాలు, ఖర్చులు మరియు స్థితుల పూర్తి జాబితా.",
+    suggestedActionsEn: ["Filter by booking status", "Cancel a pending request", "Create a new spray booking"],
+    suggestedActionsTe: ["స్థితి ప్రకారం ఫిల్టర్ చేయండి", "పెండింగ్ అభ్యర్థనను రద్దు చేయండి", "కొత్త బుకింగ్ చేయండి"]
   },
   {
     path: "/farmer/demand-supply",

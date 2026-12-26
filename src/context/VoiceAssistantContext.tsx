@@ -92,6 +92,9 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     pendingActionRef.current = pendingAction;
   }, [pendingAction]);
 
+  // Ref prevents stale closures & avoids aborting active speech recognition on route/language changes
+  const processUserInputRef = useRef<(input: string) => Promise<void>>(async () => {});
+
   // Sync supported state
   useEffect(() => {
     setIsSupported(speechRecognitionService.isSupported());
@@ -102,7 +105,7 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     speechRecognitionService.setLanguage(language);
   }, [language]);
 
-  // Setup callbacks on mount
+  // Setup callbacks once on mount (reading latest handler via ref)
   useEffect(() => {
     speechSynthesisService.setCallbacks({
       onStart: () => setIsSpeaking(true),
@@ -113,7 +116,7 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     speechRecognitionService.setCallbacks({
       onStateChange: (state: RecognitionState) => {
         setIsListening(state === "listening");
-        setIsProcessing(state === "processing");
+        if (state === "processing") setIsProcessing(true);
         if (state === "error") {
           setIsListening(false);
           setIsProcessing(false);
@@ -123,7 +126,7 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
         if (isFinal) {
           setTranscript(liveTranscript);
           setInterimTranscript("");
-          processUserInput(liveTranscript);
+          void processUserInputRef.current(liveTranscript);
         } else {
           setInterimTranscript(liveTranscript);
         }
@@ -143,7 +146,7 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
       speechSynthesisService.stop();
       speechRecognitionService.abort();
     };
-  }, [location.pathname, language, user, role]);
+  }, []);
 
   /**
    * Central processor for spoken or written user instructions
@@ -175,8 +178,9 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           pendingAction: pendingActionRef.current,
         });
 
-        // Determine spoken string based on selected language
-        const spokenText = language === "te" ? resolved.spokenResponseTe : resolved.spokenResponseEn;
+        // Auto-detect Telugu script in user input so Telugu questions ALWAYS get Telugu answers & speech
+        const effectiveLang: "en" | "te" = /[\u0C00-\u0C7F]/.test(userInput) ? "te" : language;
+        const spokenText = effectiveLang === "te" ? resolved.spokenResponseTe : resolved.spokenResponseEn;
         setLastResponse(spokenText);
 
         const assistantItem: MessageHistoryItem = {
@@ -201,13 +205,13 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           speechSynthesisService.speak(spokenText, resolved.executedData.targetLanguage);
         } else if (resolved.type === "initiate_booking" && resolved.pendingAction) {
           setPendingAction(resolved.pendingAction);
-          speechSynthesisService.speak(spokenText, language);
+          speechSynthesisService.speak(spokenText, effectiveLang);
           if (resolved.targetPath && location.pathname !== resolved.targetPath) {
             navigate(resolved.targetPath);
           }
         } else if (resolved.type === "initiate_status_update" && resolved.pendingAction) {
           setPendingAction(resolved.pendingAction);
-          speechSynthesisService.speak(spokenText, language);
+          speechSynthesisService.speak(spokenText, effectiveLang);
         } else if (resolved.type === "confirm_action" && pendingActionRef.current) {
           // Execute confirmed consequential action
           const action = pendingActionRef.current;
@@ -218,21 +222,21 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           } else {
             result = await actionRegistry.executeDroneBooking(action);
           }
-          const confirmText = language === "te" ? result.messageTe : result.messageEn;
+          const confirmText = effectiveLang === "te" ? result.messageTe : result.messageEn;
           assistantItem.text = confirmText;
           setLastResponse(confirmText);
-          speechSynthesisService.speak(confirmText, language);
+          speechSynthesisService.speak(confirmText, effectiveLang);
         } else if (resolved.type === "cancel_action") {
           setPendingAction(null);
-          speechSynthesisService.speak(spokenText, language);
+          speechSynthesisService.speak(spokenText, effectiveLang);
         } else if (resolved.type === "navigate" && resolved.targetPath) {
-          speechSynthesisService.speak(spokenText, language);
+          speechSynthesisService.speak(spokenText, effectiveLang);
           if (location.pathname !== resolved.targetPath) {
             navigate(resolved.targetPath);
           }
         } else {
           // Standard response / read-only tool output
-          speechSynthesisService.speak(spokenText, language);
+          speechSynthesisService.speak(spokenText, effectiveLang);
         }
 
         setHistory((prev) => [...prev, assistantItem]);
@@ -250,6 +254,11 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     },
     [location.pathname, language, user, role, navigate, setLanguage]
   );
+
+  // Keep ref pointed at the latest callback on every render
+  useEffect(() => {
+    processUserInputRef.current = processUserInput;
+  }, [processUserInput]);
 
   const startListening = useCallback(() => {
     setError(null);

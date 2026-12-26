@@ -4,6 +4,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { useVoiceAssistant } from "@/context/VoiceAssistantContext";
+import { speechSynthesisService } from "@/services/voice/SpeechSynthesisService";
 import { AgriLoader } from "@/components/ui/agri-loader";
 import { useLanguage } from "@/hooks/useLanguage";
 import {
@@ -83,25 +84,27 @@ export const FloatingVoiceAssistant: React.FC = () => {
 
   const quickChips = isTelugu
     ? [
-        { label: "రిజెక్ట్ ఆర్డర్లు", query: "తిరస్కరించిన ఆర్డర్లు ఎన్ని ఉన్నాయి?", icon: AlertTriangle },
+        { label: "స్క్రీన్ చదువు", query: "ఈ పేజీలో ఏముంది చదువు", icon: HelpCircle },
+        { label: "వాతావరణం", query: "వాతావరణం ఎలా ఉంది", icon: Cloud },
+        { label: "బుకింగ్ హిస్టరీ", query: "డ్రోన్ బుకింగ్ హిస్టరీ చూపించు", icon: Clock },
         { label: "యాక్టివ్ ఆర్డర్లు", query: "ప్రస్తుతం ఎన్ని యాక్టివ్ ఆర్డర్లు ఉన్నాయి?", icon: Package },
-        { label: "పెండింగ్ ఆర్డర్లు", query: "నా పెండింగ్ ఆర్డర్లు చూపించు", icon: Clock },
+        { label: "రిజెక్ట్ ఆర్డర్లు", query: "తిరస్కరించిన ఆర్డర్లు ఎన్ని ఉన్నాయి?", icon: AlertTriangle },
         { label: "బల్క్ ఆర్డర్ శాతం", query: "బల్క్ ఆర్డర్ ఎంత శాతం పూర్తయింది?", icon: TrendingUp },
         { label: "తాజా ఆర్డర్", query: "నా తాజా ఆర్డర్ స్థితి ఏమిటి?", icon: CheckCircle2 },
         { label: "పంట స్కానర్", query: "పంట వ్యాధి స్కానర్ తెరువు", icon: ScanLine },
-        { label: "వాతావరణం", query: "వాతావరణం ఎలా ఉంది", icon: Cloud },
-        { label: "ఈ పేజీ సహాయం", query: "ఈ పేజీ గురించి వివరించు", icon: HelpCircle },
       ]
     : [
-        { label: "Rejected orders", query: "How many rejected orders do I have?", icon: AlertTriangle },
+        { label: "Read screen", query: "What is on my screen right now?", icon: HelpCircle },
+        { label: "Weather", query: "How is the weather today?", icon: Cloud },
+        { label: "Booking history", query: "Open booking history", icon: Clock },
         { label: "Active orders", query: "How many active orders are there?", icon: Package },
-        { label: "Pending orders", query: "Show me my pending orders", icon: Clock },
+        { label: "Rejected orders", query: "How many rejected orders do I have?", icon: AlertTriangle },
         { label: "Bulk progress", query: "What percentage of this bulk order is completed?", icon: TrendingUp },
         { label: "Latest order", query: "What is the status of my latest order?", icon: CheckCircle2 },
         { label: "Crop scanner", query: "Open crop disease scanner", icon: ScanLine },
-        { label: "Weather", query: "How is the weather today?", icon: Cloud },
-        { label: "Explain page", query: "Explain this page to me", icon: HelpCircle },
       ];
+
+  const showTeluguVoiceNote = isTelugu && speechSynthesisService.isSupported() && !speechSynthesisService.hasTeluguVoice();
 
   return (
     <div data-voice-assistant="true" className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 flex flex-col items-end max-w-[calc(100vw-32px)]">
@@ -282,16 +285,23 @@ export const FloatingVoiceAssistant: React.FC = () => {
                       <p className="font-medium text-foreground">
                         {item.cardData.location?.formatted_location || item.cardData.location?.name}
                       </p>
-                      <div className="flex items-center justify-between text-[11px] tabular-nums">
+                      <div className="flex items-center justify-between text-[11px] tabular-nums gap-2">
                         <span className="font-medium text-sm text-foreground">
-                          {Math.round(item.cardData.current?.temperature || 30)}°C
+                          {typeof item.cardData.current?.temperature === "number"
+                            ? `${item.cardData.current.temperature}°C`
+                            : "—"}
                         </span>
-                        <span className="text-muted-foreground">{item.cardData.current?.condition}</span>
-                        <span className="inline-flex items-center gap-1 text-muted-foreground">
+                        <span className="text-muted-foreground truncate">{item.cardData.current?.condition}</span>
+                        <span className="inline-flex items-center gap-1 text-muted-foreground shrink-0">
                           <Droplets className="w-3 h-3" strokeWidth={1.5} />
                           {item.cardData.current?.humidity}%
                         </span>
                       </div>
+                      {typeof item.cardData.current?.wind_speed === "number" && (
+                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                          {isTelugu ? "గాలి వేగం:" : "Wind:"} {item.cardData.current.wind_speed} km/h
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -412,6 +422,12 @@ export const FloatingVoiceAssistant: React.FC = () => {
               </Button>
             )}
           </form>
+
+          {showTeluguVoiceNote && (
+            <div className="bg-surface-deep text-muted-foreground text-[11px] px-3 py-1.5 text-center border-t border-border">
+              ఈ డివైస్‌లో తెలుగు వాయిస్ ప్యాక్ లేకపోతే సమాధానం టెక్స్ట్‌గా కనిపిస్తుంది (Chrome / Android లో తెలుగు వాయిస్ పనిచేస్తుంది).
+            </div>
+          )}
 
           {!isSupported && (
             <div className="bg-surface-deep text-muted-foreground text-[11px] px-3 py-1.5 text-center border-t border-border">

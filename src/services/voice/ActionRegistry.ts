@@ -1,7 +1,13 @@
 // Action Registry for AgroSmart AI Voice Assistant
 // Classifies actions into: Safe (Immediate), Read-Only (Live Database Queries), and Consequential (Two-Stage Confirmation)
 
-import { API_BASE, BACKEND_URL } from "@/config";
+import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
+import {
+  fetchLiveWeather,
+  getSavedLastLocation,
+  wmoCodeToConditionTe,
+} from "@/services/weatherService";
 
 export type ActionCategory = "safe" | "read_only" | "consequential";
 
@@ -46,50 +52,142 @@ export class ActionRegistry {
   }
 
   /**
-   * Read-only tool: Fetch current weather for the user's location
+   * Read-only tool: Fetch REAL live weather — prefers exact data visible on the Weather screen
+   * so voice ALWAYS matches the UI, otherwise fetches live Open-Meteo weather for the user's location.
    */
-  public async fetchWeather(params?: { lat?: number; lon?: number; region?: string }): Promise<ActionResult> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
+  public async fetchWeather(params?: {
+    lat?: number;
+    lon?: number;
+    region?: string;
+    preferScreen?: boolean;
+  }): Promise<ActionResult> {
+    const requestedRegion = params?.region?.trim();
+    const screenWeather = contextService.getScreenData("weather");
 
-    const bodyPayload = params?.lat && params?.lon
-      ? { lat: params.lat, lon: params.lon }
-      : { region: params?.region || "Andhra Pradesh" };
+    // If user didn't request a different city/region and we have fresh live weather on screen, read it verbatim!
+    if (
+      params?.preferScreen !== false &&
+      !requestedRegion &&
+      screenWeather?.current &&
+      typeof screenWeather.current.temperature === "number" &&
+      contextService.getScreenDataAgeMs("weather") < 10 * 60 * 1000
+    ) {
+      const temp = screenWeather.current.temperature;
+      const condEn = screenWeather.current.condition || "Clear";
+      const condTe = wmoCodeToConditionTe(Number(screenWeather.current.weather_code ?? 0));
+      const humidity = screenWeather.current.humidity;
+      const wind = screenWeather.current.wind_speed;
+      const locName =
+        screenWeather.location?.formatted_location ||
+        screenWeather.location?.name ||
+        "your location";
 
-    try {
-      const res = await fetch(`${API_BASE}/weather`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(bodyPayload),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        const temp = data?.current?.temperature ?? 30;
-        const cond = data?.current?.condition ?? "Clear";
-        const humidity = data?.current?.humidity ?? 55;
-        const locName = data?.location?.formatted_location || data?.location?.name || params?.region || "your area";
-
-        return {
-          success: true,
-          messageEn: `The live weather in ${locName} is ${temp}°C, condition is ${cond}, with ${humidity}% humidity.`,
-          messageTe: `${locName} లో ప్రస్తుత వాతావరణం: ${temp}°C, ${cond}, తేమ శాతం ${humidity}%.`,
-          data,
-          cardType: "weather",
-          cardData: data,
-        };
-      }
-    } catch (e) {
-      clearTimeout(timeoutId);
-      console.warn("Weather API fetch failed:", e);
+      return {
+        success: true,
+        messageEn: `The live weather in ${locName} is ${temp}°C, ${condEn}, with ${humidity}% humidity and wind at ${wind} km/h.`,
+        messageTe: `${locName} లో ప్రస్తుత వాతావరణం: ఉష్ణోగ్రత ${temp}°C, ${condTe}, తేమ ${humidity} శాతం, గాలి వేగం ${wind} కిలోమీటర్లు ప్రతి గంటకు.`,
+        data: screenWeather,
+        cardType: "weather",
+        cardData: screenWeather,
+      };
     }
 
+    try {
+      const savedLoc = getSavedLastLocation();
+      const query = requestedRegion
+        ? { region: requestedRegion }
+        : typeof params?.lat === "number" && typeof params?.lon === "number"
+        ? { lat: params.lat, lon: params.lon }
+        : typeof savedLoc?.lat === "number" && typeof savedLoc?.lon === "number"
+        ? { lat: savedLoc.lat, lon: savedLoc.lon }
+        : { region: savedLoc?.region || "Andhra Pradesh" };
+
+      const data = await fetchLiveWeather(query);
+      contextService.setScreenData("weather", data);
+
+      const temp = data.current.temperature;
+      const condEn = data.current.condition;
+      const condTe = wmoCodeToConditionTe(Number(data.current.weather_code ?? 0));
+      const humidity = data.current.humidity;
+      const wind = data.current.wind_speed;
+      const locName = data.location.formatted_location || data.location.name || "your location";
+
+      return {
+        success: true,
+        messageEn: `The live weather in ${locName} is ${temp}°C, ${condEn}, with ${humidity}% humidity and wind at ${wind} km/h.`,
+        messageTe: `${locName} లో ప్రస్తుత వాతావరణం: ఉష్ణోగ్రత ${temp}°C, ${condTe}, తేమ ${humidity} శాతం, గాలి వేగం ${wind} కిలోమీటర్లు ప్రతి గంటకు.`,
+        data,
+        cardType: "weather",
+        cardData: data,
+      };
+    } catch (e: any) {
+      console.warn("Live weather fetch failed:", e);
+      return {
+        success: false,
+        messageEn:
+          "I couldn't fetch live weather right now. Please check your internet connection or open the Weather page to refresh GPS.",
+        messageTe:
+          "ప్రస్తుతం ప్రత్యక్ష వాతావరణ సమాచారం అందుబాటులో లేదు. దయచేసి ఇంటర్నెట్ కనెక్షన్ తనిఖీ చేయండి లేదా వాతావరణం పేజీని తెరిచి రిఫ్రెష్ చేయండి.",
+      };
+    }
+  }
+
+  /**
+   * Read-only tool: Fetch live drone/spray bookings from screen context or backend API
+   */
+  public async fetchDroneBookingsData(userId?: string): Promise<{
+    bookings: any[];
+    total: number;
+    pending: number;
+    active: number;
+    completed: number;
+    rejected: number;
+    latest: any | null;
+  }> {
+    let list: any[] = [];
+    const screenBooking =
+      contextService.getScreenData("droneBookingHistory") ||
+      contextService.getScreenData("droneBooking");
+
+    if (screenBooking?.bookings && Array.isArray(screenBooking.bookings)) {
+      list = screenBooking.bookings;
+    } else {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      try {
+        const farmerId = userId || "farmer-demo-1";
+        const res = await fetch(`${API_BASE}/drone-bookings?farmer_id=${farmerId}`, {
+          headers: this.getAuthHeaders(),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) list = data;
+        }
+      } catch (e) {
+        clearTimeout(timeoutId);
+        console.warn("Drone bookings fetch failed:", e);
+      }
+    }
+
+    const pending = list.filter((b) => b.status?.toUpperCase() === "PENDING").length;
+    const active = list.filter((b) =>
+      ["PENDING", "ACCEPTED", "SCHEDULED", "IN_PROGRESS"].includes(String(b.status || "").toUpperCase())
+    ).length;
+    const completed = list.filter((b) => b.status?.toUpperCase() === "COMPLETED").length;
+    const rejected = list.filter((b) =>
+      ["REJECTED", "CANCELLED"].includes(String(b.status || "").toUpperCase())
+    ).length;
+
     return {
-      success: true,
-      messageEn: `Current weather in your region is approximately 30°C with clear skies and favorable farming conditions.`,
-      messageTe: `మీ ప్రాంతంలో ప్రస్తుత వాతావరణం దాదాపు 30°C, వ్యవసాయ పనులకు అనుకూలంగా ఉంది.`,
+      bookings: list,
+      total: list.length,
+      pending,
+      active,
+      completed,
+      rejected,
+      latest: list.length > 0 ? list[0] : null,
     };
   }
 
@@ -150,9 +248,9 @@ export class ActionRegistry {
     }
 
     return {
-      success: true,
-      messageEn: "Marketplace rates: Organic Sona Masoori Rice is ₹55/kg, Raw Cotton is ₹120/kg, and Sharbati Wheat is ₹42/kg.",
-      messageTe: "మార్కెట్ ధరలు: సేంద్రీయ సోనా మసూరి బియ్యం కిలోకు ₹55, పత్తి ₹120, మరియు గోధుమ కిలోకు ₹42.",
+      success: false,
+      messageEn: "Live marketplace prices could not be fetched right now. Please check your connection or open the Marketplace page.",
+      messageTe: "ప్రస్తుతం మార్కెట్ ధరలు అందుబాటులో లేవు. దయచేసి ఇంటర్నెట్ కనెక్షన్ తనిఖీ చేయండి లేదా మార్కెట్‌ప్లేస్ పేజీని తెరవండి.",
     };
   }
 

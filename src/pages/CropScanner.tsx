@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 interface ScanResult {
   disease: string;
@@ -276,6 +277,7 @@ const CropScanner = () => {
 
     if (diagnosticResult) {
       setResult(diagnosticResult);
+      contextService.setScreenData("cropScan", diagnosticResult);
       toast.success("Analysis complete");
     } else {
       const errMsg = "Both diagnostic services are unreachable or timed out. Check your connection and retry.";

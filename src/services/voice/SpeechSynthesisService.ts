@@ -1,5 +1,5 @@
 // Reusable Browser SpeechSynthesis Service for AgroSmart AI
-// Supports English ('en-IN', 'en-US') and Telugu ('te-IN')
+// Supports English ('en-IN', 'en-US') and Telugu ('te-IN') WITHOUT forcing English voices onto Telugu text.
 
 export interface SpeechSynthesisCallbacks {
   onStart: () => void;
@@ -26,9 +26,13 @@ export class SpeechSynthesisService {
     }
   }
 
-  private loadVoices() {
-    if (!this.synth) return;
-    this.voices = this.synth.getVoices();
+  private loadVoices(): SpeechSynthesisVoice[] {
+    if (!this.synth) return [];
+    const list = this.synth.getVoices();
+    if (list && list.length > 0) {
+      this.voices = list;
+    }
+    return this.voices;
   }
 
   public setCallbacks(callbacks: Partial<SpeechSynthesisCallbacks>) {
@@ -37,6 +41,15 @@ export class SpeechSynthesisService {
 
   public isSupported(): boolean {
     return typeof window !== "undefined" && "speechSynthesis" in window;
+  }
+
+  public hasTeluguVoice(): boolean {
+    const voices = this.loadVoices();
+    return voices.some((v) => {
+      const lang = (v.lang || "").toLowerCase();
+      const name = (v.name || "").toLowerCase();
+      return lang.startsWith("te") || name.includes("telugu") || name.includes("తెలుగు") || name.includes("shruti") || name.includes("mohan");
+    });
   }
 
   public getMuted(): boolean {
@@ -56,38 +69,42 @@ export class SpeechSynthesisService {
   }
 
   private getBestVoice(lang: "en" | "te"): SpeechSynthesisVoice | null {
-    if (this.voices.length === 0) {
-      this.loadVoices();
-    }
+    const voices = this.loadVoices();
 
     if (lang === "te") {
-      // Find Telugu voice
-      const teluguVoice = this.voices.find(
-        (v) =>
-          v.lang.toLowerCase().startsWith("te") ||
-          v.name.toLowerCase().includes("telugu")
-      );
-      if (teluguVoice) return teluguVoice;
-
-      // Fallback: Indian English or general voice if Telugu voice pack isn't installed
-      const indianVoice = this.voices.find((v) =>
-        v.lang.toLowerCase().includes("en-in")
-      );
-      if (indianVoice) return indianVoice;
-    } else {
-      // English: Prefer Indian English (en-IN)
-      const indianVoice = this.voices.find((v) =>
-        v.lang.toLowerCase().includes("en-in")
-      );
-      if (indianVoice) return indianVoice;
-
-      const englishVoice = this.voices.find((v) =>
-        v.lang.toLowerCase().startsWith("en")
-      );
-      if (englishVoice) return englishVoice;
+      // Strictly match Telugu voices — NEVER substitute an en-IN voice for Telugu script
+      // because feeding Telugu Unicode to an English voice engine produces silence or garbage.
+      const teluguVoice = voices.find((v) => {
+        const l = (v.lang || "").toLowerCase();
+        const n = (v.name || "").toLowerCase();
+        return l.startsWith("te") || n.includes("telugu") || n.includes("తెలుగు") || n.includes("shruti") || n.includes("mohan");
+      });
+      return teluguVoice || null;
     }
 
-    return this.voices[0] || null;
+    const indianVoice = voices.find((v) => (v.lang || "").toLowerCase().includes("en-in"));
+    if (indianVoice) return indianVoice;
+
+    const englishVoice = voices.find((v) => (v.lang || "").toLowerCase().startsWith("en"));
+    if (englishVoice) return englishVoice;
+
+    return voices[0] || null;
+  }
+
+  private sanitizeForSpeech(text: string, lang: "en" | "te"): string {
+    const stripped = text.replace(/[*_#`~]/g, "").trim();
+    if (lang === "te") {
+      return stripped
+        .replace(/₹\s*/g, "రూపాయలు ")
+        .replace(/°C/g, " డిగ్రీల సెల్సియస్")
+        .replace(/km\/h/gi, " కిలోమీటర్లు ప్రతి గంటకు")
+        .replace(/%/g, " శాతం");
+    }
+    return stripped
+      .replace(/₹\s*/g, "Rupees ")
+      .replace(/°C/g, " degrees Celsius")
+      .replace(/km\/h/gi, " kilometers per hour")
+      .replace(/%/g, " percent");
   }
 
   public speak(
@@ -100,25 +117,25 @@ export class SpeechSynthesisService {
       return false;
     }
 
-    // Cancel any ongoing speech to avoid overlapping
+    // Automatically detect Telugu Unicode script even if toggle says EN
+    const effectiveLang: "en" | "te" = /[\u0C00-\u0C7F]/.test(text) ? "te" : lang;
+
     this.stop();
 
     this.lastSpokenText = text;
-    this.lastSpokenLang = lang;
+    this.lastSpokenLang = effectiveLang;
 
     try {
-      const cleanText = text
-        .replace(/[*_#`~]/g, "") // strip markdown asterisks and formatting
-        .replace(/₹/g, " Rupees ")
-        .trim();
-
+      const cleanText = this.sanitizeForSpeech(text, effectiveLang);
       const utterance = new SpeechSynthesisUtterance(cleanText);
-      const voice = this.getBestVoice(lang);
+      const voice = this.getBestVoice(effectiveLang);
+
+      // Assign voice ONLY if it matches the target language; otherwise let the browser pick a cloud voice via utterance.lang
       if (voice) {
         utterance.voice = voice;
       }
-      utterance.lang = lang === "te" ? "te-IN" : "en-IN";
-      utterance.rate = lang === "te" ? 0.95 : 1.0; // slightly natural pacing
+      utterance.lang = effectiveLang === "te" ? "te-IN" : "en-IN";
+      utterance.rate = effectiveLang === "te" ? 0.92 : 1.0;
       utterance.pitch = 1.0;
 
       utterance.onstart = () => {
@@ -126,13 +143,17 @@ export class SpeechSynthesisService {
       };
 
       utterance.onend = () => {
-        this.currentUtterance = null;
-        this.callbacks.onEnd?.();
+        if (this.currentUtterance === utterance) {
+          this.currentUtterance = null;
+          this.callbacks.onEnd?.();
+        }
         onFinish?.();
       };
 
       utterance.onerror = (e) => {
-        this.currentUtterance = null;
+        if (this.currentUtterance === utterance) {
+          this.currentUtterance = null;
+        }
         if (e.error !== "canceled" && e.error !== "interrupted") {
           console.warn("SpeechSynthesis error:", e.error);
           this.callbacks.onError?.(e.error);
@@ -152,14 +173,18 @@ export class SpeechSynthesisService {
   }
 
   public stop() {
+    if (this.currentUtterance) {
+      this.currentUtterance.onend = null;
+      this.currentUtterance.onerror = null;
+      this.currentUtterance = null;
+    }
     if (this.synth) {
       try {
         this.synth.cancel();
-      } catch (e) {
-        // Ignored
+      } catch {
+        // ignore
       }
     }
-    this.currentUtterance = null;
     this.callbacks.onEnd?.();
   }
 

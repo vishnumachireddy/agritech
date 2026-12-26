@@ -1,5 +1,5 @@
 // Reusable Web Speech API Recognition Service for AgroSmart AI
-// Supports English ('en-IN', 'en-US') and Telugu ('te-IN')
+// Reliable English ('en-IN') and Telugu ('te-IN') turn-by-turn speech recognition.
 
 export type RecognitionState = "idle" | "listening" | "processing" | "error";
 
@@ -10,7 +10,6 @@ export interface SpeechRecognitionCallbacks {
   onEnd: () => void;
 }
 
-// Window typing for Web Speech API
 declare global {
   interface Window {
     SpeechRecognition: any;
@@ -26,134 +25,126 @@ export class SpeechRecognitionService {
   private silenceTimer: any = null;
   private manualStop: boolean = false;
 
-  constructor() {
-    this.initRecognition();
+  private getRecognitionCtor() {
+    if (typeof window === "undefined") return null;
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
   }
 
-  private initRecognition() {
-    if (typeof window === "undefined") return;
+  /**
+   * Always creates a clean instance configured for the exact requested BCP-47 locale.
+   * Reusing a single instance across language switches causes Chromium to ignore `lang` updates.
+   */
+  private createInstance(lang: "en" | "te") {
+    const SpeechRecognitionClass = this.getRecognitionCtor();
+    if (!SpeechRecognitionClass) return null;
 
-    const SpeechRecognitionClass =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
+    const instance = new SpeechRecognitionClass();
+    instance.lang = lang === "te" ? "te-IN" : "en-IN";
+    instance.continuous = false;
+    instance.interimResults = true;
+    instance.maxAlternatives = 3;
 
-    if (!SpeechRecognitionClass) {
-      console.warn("SpeechRecognition API is not supported in this browser.");
-      return;
-    }
+    instance.onstart = () => {
+      this.isListening = true;
+      this.manualStop = false;
+      this.callbacks.onStateChange?.("listening");
+      this.resetSilenceTimer();
+    };
 
-    try {
-      this.recognition = new SpeechRecognitionClass();
-      this.recognition.continuous = false; // turn-by-turn conversational commands
-      this.recognition.interimResults = true;
-      this.recognition.maxAlternatives = 1;
-      this.updateLocale();
+    instance.onresult = (event: any) => {
+      this.resetSilenceTimer();
+      let interim = "";
+      let final = "";
 
-      this.recognition.onstart = () => {
-        this.isListening = true;
-        this.manualStop = false;
-        this.callbacks.onStateChange?.("listening");
-        this.resetSilenceTimer();
-      };
-
-      this.recognition.onresult = (event: any) => {
-        this.resetSilenceTimer();
-        let interim = "";
-        let final = "";
-
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          const item = event.results[i];
-          if (item.isFinal) {
-            final += item[0].transcript;
-          } else {
-            interim += item[0].transcript;
-          }
+      for (let i = event.resultIndex; i < event.results.length; ++i) {
+        const item = event.results[i];
+        if (item.isFinal) {
+          final += item[0].transcript;
+        } else {
+          interim += item[0].transcript;
         }
+      }
 
-        const text = final || interim;
-        const isFinal = Boolean(final);
+      const text = (final || interim).trim();
+      const isFinal = Boolean(final);
 
-        if (text) {
-          this.callbacks.onTranscript?.(text.trim(), isFinal);
-        }
+      if (text) {
+        this.callbacks.onTranscript?.(text, isFinal);
+      }
 
-        if (isFinal) {
-          this.callbacks.onStateChange?.("processing");
-        }
-      };
+      if (isFinal) {
+        this.callbacks.onStateChange?.("processing");
+      }
+    };
 
-      this.recognition.onerror = (event: any) => {
-        clearTimeout(this.silenceTimer);
-        this.isListening = false;
-        const errCode = event.error || "unknown";
-        let message = "Speech recognition encountered an issue.";
+    instance.onerror = (event: any) => {
+      clearTimeout(this.silenceTimer);
+      this.isListening = false;
+      const errCode = event.error || "unknown";
+      let message = "";
 
-        switch (errCode) {
-          case "not-allowed":
-          case "permission-denied":
-            message =
-              this.currentLanguage === "te"
-                ? "మైక్రోఫోన్ అనుమతి నిరాకరించబడింది. దయచేసి బ్రౌజర్ సెట్టింగ్స్‌లో మైక్రోఫోన్ అనుమతించండి."
-                : "Microphone access was denied. Please allow microphone permissions in your browser.";
-            break;
-          case "no-speech":
-            message =
-              this.currentLanguage === "te"
-                ? "శబ్దం వినిపించలేదు. దయచేసి మళ్లీ ప్రయత్నించండి."
-                : "No speech was detected. Please try speaking again.";
-            break;
-          case "network":
-            message =
-              this.currentLanguage === "te"
-                ? "నెట్‌వర్క్ సమస్య ఏర్పడింది. దయచేసి ఇంటర్నెట్ కనెక్షన్ తనిఖీ చేయండి."
-                : "Network error occurred with speech recognition. Check your connection.";
-            break;
-          case "aborted":
-            // Normal cancel, ignore
-            return;
-          default:
-            message =
-              this.currentLanguage === "te"
-                ? "వాయిస్ గుర్తుపట్టడంలో సమస్య ఏర్పడింది."
-                : `Speech recognition error: ${errCode}`;
-        }
+      switch (errCode) {
+        case "not-allowed":
+        case "permission-denied":
+          message =
+            this.currentLanguage === "te"
+              ? "మైక్రోఫోన్ అనుమతి నిరాకరించబడింది. దయచేసి బ్రౌజర్ సెట్టింగ్స్‌లో మైక్రోఫోన్ అనుమతించండి."
+              : "Microphone access was denied. Please allow microphone permissions in your browser.";
+          break;
+        case "no-speech":
+          message =
+            this.currentLanguage === "te"
+              ? "శబ్దం వినిపించలేదు. తెలుగులో లేదా ఇంగ్లీష్‌లో మళ్లీ స్పష్టంగా మాట్లాడండి."
+              : "No speech was detected. Please try speaking again.";
+          break;
+        case "language-not-supported":
+          message =
+            this.currentLanguage === "te"
+              ? "ఈ బ్రౌజర్‌లో తెలుగు వాయిస్ గుర్తింపు సపోర్ట్ లేదు. Google Chrome వాడండి లేదా తెలుగులో టైప్ చేయండి."
+              : "Selected speech recognition language is not supported in this browser.";
+          break;
+        case "network":
+          message =
+            this.currentLanguage === "te"
+              ? "నెట్‌వర్క్ సమస్య ఏర్పడింది. ఇంటర్నెట్ కనెక్షన్ తనిఖీ చేయండి."
+              : "Network error occurred with speech recognition. Check your connection.";
+          break;
+        case "aborted":
+          return;
+        default:
+          message =
+            this.currentLanguage === "te"
+              ? `వాయిస్ గుర్తించడంలో సమస్య ఏర్పడింది (${errCode}).`
+              : `Speech recognition error: ${errCode}`;
+      }
 
-        this.callbacks.onStateChange?.("error");
-        this.callbacks.onError?.(message, errCode);
-      };
+      this.callbacks.onStateChange?.("error");
+      this.callbacks.onError?.(message, errCode);
+    };
 
-      this.recognition.onend = () => {
-        clearTimeout(this.silenceTimer);
-        this.isListening = false;
-        if (!this.manualStop) {
-          this.callbacks.onStateChange?.("idle");
-        }
-        this.callbacks.onEnd?.();
-      };
-    } catch (e) {
-      console.error("Failed to initialize SpeechRecognition:", e);
-      this.recognition = null;
-    }
+    instance.onend = () => {
+      clearTimeout(this.silenceTimer);
+      this.isListening = false;
+      if (!this.manualStop) {
+        this.callbacks.onStateChange?.("idle");
+      }
+      this.callbacks.onEnd?.();
+    };
+
+    return instance;
   }
 
   private resetSilenceTimer() {
     clearTimeout(this.silenceTimer);
-    // 8 second silence timeout
     this.silenceTimer = setTimeout(() => {
       if (this.isListening) {
         this.stop();
       }
-    }, 8000);
-  }
-
-  public updateLocale() {
-    if (!this.recognition) return;
-    // Chromium Web Speech API uses BCP-47 language tags
-    this.recognition.lang = this.currentLanguage === "te" ? "te-IN" : "en-IN";
+    }, 9000);
   }
 
   public setLanguage(lang: "en" | "te") {
     this.currentLanguage = lang;
-    this.updateLocale();
   }
 
   public setCallbacks(callbacks: Partial<SpeechRecognitionCallbacks>) {
@@ -161,40 +152,45 @@ export class SpeechRecognitionService {
   }
 
   public isSupported(): boolean {
-    return (
-      typeof window !== "undefined" &&
-      Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
-    );
+    return Boolean(this.getRecognitionCtor());
   }
 
   public start(lang?: "en" | "te"): boolean {
-    if (!this.recognition) {
-      this.initRecognition();
-      if (!this.recognition) {
-        this.callbacks.onError?.(
-          this.currentLanguage === "te"
-            ? "ఈ బ్రౌజర్‌లో వాయిస్ రికగ్నిషన్ సపోర్ట్ లేదు. దయచేసి టెక్స్ట్ ఉపయోగించండి."
-            : "Voice recognition is not supported in this browser. Please use text input.",
-          "unsupported"
-        );
-        return false;
-      }
-    }
-
     if (lang) {
-      this.setLanguage(lang);
+      this.currentLanguage = lang;
     }
 
-    if (this.isListening) {
-      return true;
+    if (!this.isSupported()) {
+      this.callbacks.onError?.(
+        this.currentLanguage === "te"
+          ? "ఈ బ్రౌజర్‌లో వాయిస్ రికగ్నిషన్ సపోర్ట్ లేదు. దయచేసి టెక్స్ట్ ఉపయోగించండి."
+          : "Voice recognition is not supported in this browser. Please use text input.",
+        "unsupported"
+      );
+      return false;
+    }
+
+    // Safely abort any stale instance before creating a fresh one for the active locale
+    if (this.recognition) {
+      try {
+        this.manualStop = true;
+        this.recognition.abort();
+      } catch {
+        // ignore
+      }
+      this.recognition = null;
+      this.isListening = false;
     }
 
     try {
+      this.recognition = this.createInstance(this.currentLanguage);
+      if (!this.recognition) return false;
       this.manualStop = false;
       this.recognition.start();
       return true;
     } catch (err) {
       console.warn("SpeechRecognition start error:", err);
+      this.isListening = false;
       return false;
     }
   }
@@ -205,8 +201,8 @@ export class SpeechRecognitionService {
     if (this.recognition && this.isListening) {
       try {
         this.recognition.stop();
-      } catch (e) {
-        // Ignored
+      } catch {
+        // ignore
       }
     }
     this.isListening = false;
@@ -219,8 +215,8 @@ export class SpeechRecognitionService {
     if (this.recognition) {
       try {
         this.recognition.abort();
-      } catch (e) {
-        // Ignored
+      } catch {
+        // ignore
       }
     }
     this.isListening = false;

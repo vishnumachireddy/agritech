@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -8,9 +9,21 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { Plane, CheckCircle2, Clock, MapPin, Calendar, Phone, XCircle, Wrench, Star } from "lucide-react";
+import {
+  ArrowRight,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  History,
+  MapPin,
+  Phone,
+  Plane,
+  Star,
+  XCircle,
+} from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 interface Provider {
   id: string;
@@ -54,6 +67,55 @@ const getTodayKolkataString = () => {
     return formatter.format(new Date());
   } catch {
     return new Date().toISOString().split("T")[0];
+  }
+};
+
+const getStatusBadge = (status: string) => {
+  switch (status?.toUpperCase()) {
+    case "PENDING":
+      return (
+        <Badge variant="outline" className="border-agri-amber/40 text-agri-amber bg-agri-amber/10 gap-1">
+          <Clock className="w-3 h-3" strokeWidth={1.5} /> Requested
+        </Badge>
+      );
+    case "ACCEPTED":
+      return (
+        <Badge variant="outline" className="border-agri-blue/40 text-agri-blue bg-agri-blue/10 gap-1">
+          <CheckCircle2 className="w-3 h-3" strokeWidth={1.5} /> Accepted
+        </Badge>
+      );
+    case "SCHEDULED":
+      return (
+        <Badge variant="secondary" className="gap-1">
+          <Calendar className="w-3 h-3" strokeWidth={1.5} /> Scheduled
+        </Badge>
+      );
+    case "IN_PROGRESS":
+      return (
+        <Badge variant="outline" className="border-agri-orange/40 text-agri-orange bg-agri-orange/10 gap-1">
+          <Plane className="w-3 h-3" strokeWidth={1.5} /> In progress
+        </Badge>
+      );
+    case "COMPLETED":
+      return (
+        <Badge variant="default" className="gap-1">
+          <CheckCircle2 className="w-3 h-3" strokeWidth={1.5} /> Completed
+        </Badge>
+      );
+    case "REJECTED":
+      return (
+        <Badge variant="destructive" className="gap-1">
+          <XCircle className="w-3 h-3" strokeWidth={1.5} /> Rejected
+        </Badge>
+      );
+    case "CANCELLED":
+      return (
+        <Badge variant="outline" className="gap-1">
+          <XCircle className="w-3 h-3" strokeWidth={1.5} /> Cancelled
+        </Badge>
+      );
+    default:
+      return <Badge variant="outline">{status}</Badge>;
   }
 };
 
@@ -151,6 +213,26 @@ const DroneBooking = () => {
     return () => window.removeEventListener("supabase_db_change", handleDbChange);
   }, [user, sprayType]);
 
+  // Publish live booking form & status data for dynamic Voice Assistant screen access
+  useEffect(() => {
+    const pendingCount = bookings.filter((b) => b.status?.toUpperCase() === "PENDING").length;
+    const completedCount = bookings.filter((b) => b.status?.toUpperCase() === "COMPLETED").length;
+    const rejectedCount = bookings.filter((b) =>
+      ["REJECTED", "CANCELLED"].includes(String(b.status || "").toUpperCase())
+    ).length;
+    contextService.setScreenData("droneBooking", {
+      bookings,
+      pendingCount,
+      completedCount,
+      rejectedCount,
+      sprayType,
+      crop,
+      fieldArea,
+      estimatedCost,
+      selectedProviderName: selectedProvider?.provider_name || null,
+    });
+  }, [bookings, sprayType, crop, fieldArea, estimatedCost, selectedProvider]);
+
   const handleSubmitBooking = async () => {
     if (!fieldArea || parseFloat(fieldArea) <= 0) {
       toast.error("Enter a valid field area greater than 0");
@@ -206,45 +288,6 @@ const DroneBooking = () => {
     }
   };
 
-  const handleCancelBooking = async (bookingId: string) => {
-    try {
-      const res = await fetch(`${API_BASE}/drone-bookings/${bookingId}/status`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "CANCELLED", notes: "Cancelled by farmer" }),
-      });
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Could not cancel booking");
-      }
-      toast.success("Booking cancelled");
-      fetchData();
-    } catch (err: any) {
-      toast.error(err.message || "Cancellation failed");
-    }
-  };
-
-  const getStatusBadge = (status: string) => {
-    switch (status?.toUpperCase()) {
-      case "PENDING":
-        return <Badge variant="outline" className="border-agri-amber/40 text-agri-amber bg-agri-amber/10 gap-1"><Clock className="w-3 h-3" strokeWidth={1.5} /> Requested</Badge>;
-      case "ACCEPTED":
-        return <Badge variant="outline" className="border-agri-blue/40 text-agri-blue bg-agri-blue/10 gap-1"><CheckCircle2 className="w-3 h-3" strokeWidth={1.5} /> Accepted</Badge>;
-      case "SCHEDULED":
-        return <Badge variant="secondary" className="gap-1"><Calendar className="w-3 h-3" strokeWidth={1.5} /> Scheduled</Badge>;
-      case "IN_PROGRESS":
-        return <Badge variant="outline" className="border-agri-orange/40 text-agri-orange bg-agri-orange/10 gap-1"><Plane className="w-3 h-3" strokeWidth={1.5} /> In progress</Badge>;
-      case "COMPLETED":
-        return <Badge variant="default" className="gap-1"><CheckCircle2 className="w-3 h-3" strokeWidth={1.5} /> Completed</Badge>;
-      case "REJECTED":
-        return <Badge variant="destructive" className="gap-1"><XCircle className="w-3 h-3" strokeWidth={1.5} /> Rejected</Badge>;
-      case "CANCELLED":
-        return <Badge variant="outline" className="gap-1"><XCircle className="w-3 h-3" strokeWidth={1.5} /> Cancelled</Badge>;
-      default:
-        return <Badge variant="outline">{status}</Badge>;
-    }
-  };
-
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -253,105 +296,117 @@ const DroneBooking = () => {
     );
   }
 
+  const latestBooking = bookings[0] || null;
+
   return (
-    <div className="space-y-6 animate-fade-in min-w-0">
-      <div className="pb-5 border-b border-border">
-        <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-          Drone and Pump Spray Booking
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Schedule aerial drones or motorized pump sprayers with server-side cost calculation and live status tracking.
-        </p>
+    <div className="w-full space-y-6 animate-fade-in min-w-0">
+      {/* Header with prominent Booking History button */}
+      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
+            Drone and Pump Spray Booking
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Schedule aerial drones or motorized pump sprayers with server-side cost calculation and live status tracking.
+          </p>
+        </div>
+
+        <Button asChild variant="outline" size="sm" className="self-start sm:self-auto shrink-0 gap-2">
+          <Link to="/farmer/spray-booking/history">
+            <History className="w-4 h-4" strokeWidth={1.5} />
+            <span>Booking history</span>
+            <Badge variant="secondary" className="tabular-nums px-1.5 py-0 text-xs">
+              {bookings.length}
+            </Badge>
+          </Link>
+        </Button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <Card className="lg:col-span-7">
-          <CardHeader className="border-b border-border pb-5">
-            <CardTitle>New spraying request</CardTitle>
-            <CardDescription>Specify field area, date window, and preferred operator</CardDescription>
-          </CardHeader>
-          <CardContent className="pt-6 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="spray_type">Service type</Label>
-                <Select value={sprayType} onValueChange={(val) => { setSprayType(val); setSelectedProviderId(""); }}>
-                  <SelectTrigger id="spray_type" className="h-10"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Drone Spray">Drone aerial spray</SelectItem>
-                    <SelectItem value="Pump Spray">Motorized heavy pump spray</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="crop">Crop</Label>
-                <Select value={crop} onValueChange={setCrop}>
-                  <SelectTrigger id="crop" className="h-10"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Organic Sona Masoori Rice">Organic Sona Masoori Rice</SelectItem>
-                    <SelectItem value="Raw Cotton Bales">Raw Cotton Bales</SelectItem>
-                    <SelectItem value="Sharbati Wheat">Sharbati Wheat</SelectItem>
-                    <SelectItem value="Hybrid Maize">Hybrid Maize</SelectItem>
-                    <SelectItem value="Red Chili">Red Chili</SelectItem>
-                    <SelectItem value="Sugarcane">Sugarcane</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+      {/* Full-width balanced booking form — zero lopsided whitespace */}
+      <Card className="w-full">
+        <CardHeader className="border-b border-border pb-5">
+          <CardTitle>New spraying request</CardTitle>
+          <CardDescription>Specify field area, date window, and preferred operator</CardDescription>
+        </CardHeader>
+        <CardContent className="pt-6 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="spray_type">Service type</Label>
+              <Select value={sprayType} onValueChange={(val) => { setSprayType(val); setSelectedProviderId(""); }}>
+                <SelectTrigger id="spray_type" className="h-10"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Drone Spray">Drone aerial spray</SelectItem>
+                  <SelectItem value="Pump Spray">Motorized heavy pump spray</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="field_area">Field area (acres)</Label>
-                <Input
-                  id="field_area"
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  value={fieldArea}
-                  onChange={(e) => setFieldArea(e.target.value)}
-                  className="h-10 tabular-nums"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="booking_date">Preferred date</Label>
-                <Input
-                  id="booking_date"
-                  type="date"
-                  min={todayDateStr}
-                  value={bookingDate}
-                  onChange={(e) => setBookingDate(e.target.value)}
-                  className="h-10"
-                />
-                <p className="text-[11px] text-muted-foreground meta-mono">From {todayDateStr} onwards</p>
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="crop">Crop</Label>
+              <Select value={crop} onValueChange={setCrop}>
+                <SelectTrigger id="crop" className="h-10"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Organic Sona Masoori Rice">Organic Sona Masoori Rice</SelectItem>
+                  <SelectItem value="Raw Cotton Bales">Raw Cotton Bales</SelectItem>
+                  <SelectItem value="Sharbati Wheat">Sharbati Wheat</SelectItem>
+                  <SelectItem value="Hybrid Maize">Hybrid Maize</SelectItem>
+                  <SelectItem value="Red Chili">Red Chili</SelectItem>
+                  <SelectItem value="Sugarcane">Sugarcane</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="preferred_time">Time slot</Label>
-                <Select value={preferredTime} onValueChange={setPreferredTime}>
-                  <SelectTrigger id="preferred_time" className="h-10"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Morning (07:00 AM - 10:00 AM)">Morning (07:00 – 10:00)</SelectItem>
-                    <SelectItem value="Mid-day (10:00 AM - 01:00 PM)">Mid-day (10:00 – 13:00)</SelectItem>
-                    <SelectItem value="Evening (03:00 PM - 06:00 PM)">Evening (15:00 – 18:00)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="contact">Phone number</Label>
-                <Input
-                  id="contact"
-                  value={contactNumber}
-                  onChange={(e) => setContactNumber(e.target.value)}
-                  placeholder="+91 9876543210"
-                  className="h-10"
-                />
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="field_area">Field area (acres)</Label>
+              <Input
+                id="field_area"
+                type="number"
+                step="0.5"
+                min="0.5"
+                value={fieldArea}
+                onChange={(e) => setFieldArea(e.target.value)}
+                className="h-10 tabular-nums"
+              />
             </div>
 
+            <div className="space-y-1.5">
+              <Label htmlFor="booking_date">Preferred date</Label>
+              <Input
+                id="booking_date"
+                type="date"
+                min={todayDateStr}
+                value={bookingDate}
+                onChange={(e) => setBookingDate(e.target.value)}
+                className="h-10"
+              />
+              <p className="text-[11px] text-muted-foreground meta-mono">From {todayDateStr} onwards</p>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="preferred_time">Time slot</Label>
+              <Select value={preferredTime} onValueChange={setPreferredTime}>
+                <SelectTrigger id="preferred_time" className="h-10"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Morning (07:00 AM - 10:00 AM)">Morning (07:00 – 10:00)</SelectItem>
+                  <SelectItem value="Mid-day (10:00 AM - 01:00 PM)">Mid-day (10:00 – 13:00)</SelectItem>
+                  <SelectItem value="Evening (03:00 PM - 06:00 PM)">Evening (15:00 – 18:00)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="contact">Phone number</Label>
+              <Input
+                id="contact"
+                value={contactNumber}
+                onChange={(e) => setContactNumber(e.target.value)}
+                placeholder="+91 9876543210"
+                className="h-10"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="location">Field location</Label>
               <Input
@@ -373,129 +428,106 @@ const DroneBooking = () => {
                 placeholder="Specify low-altitude coverage or disease focus"
               />
             </div>
+          </div>
 
-            <div className="space-y-2 pt-2">
-              <Label>Service provider</Label>
-              <div className="space-y-2">
-                {providers.map((p) => {
-                  const selected = selectedProviderId === p.id;
-                  return (
-                    <button
-                      type="button"
-                      key={p.id}
-                      onClick={() => setSelectedProviderId(p.id)}
-                      className={`w-full text-left p-3.5 rounded-lg border transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                        selected
-                          ? "border-primary bg-accent/50"
-                          : "border-border bg-background hover:bg-muted/60"
-                      }`}
-                    >
-                      <div>
-                        <p className="font-medium text-sm text-foreground">{p.provider_name}</p>
-                        <p className="text-xs text-muted-foreground inline-flex items-center gap-1.5 mt-0.5">
-                          <span>{p.service_type}</span>
-                          <span>·</span>
-                          <Star className="w-3 h-3 text-agri-amber" strokeWidth={1.5} />
-                          <span className="tabular-nums">{p.rating}</span>
-                        </p>
-                      </div>
-                      <div className="sm:text-right">
-                        <p className="font-medium text-sm tabular-nums text-foreground">₹{p.rate_per_acre}/acre</p>
-                        <p className="text-[11px] text-primary">Verified operator</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="space-y-2 pt-2">
+            <Label>Service provider</Label>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {providers.map((p) => {
+                const selected = selectedProviderId === p.id;
+                return (
+                  <button
+                    type="button"
+                    key={p.id}
+                    onClick={() => setSelectedProviderId(p.id)}
+                    className={`w-full text-left p-3.5 rounded-lg border transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                      selected
+                        ? "border-primary bg-accent/50"
+                        : "border-border bg-background hover:bg-muted/60"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium text-sm text-foreground truncate">{p.provider_name}</p>
+                      <p className="text-xs text-muted-foreground inline-flex items-center gap-1.5 mt-0.5">
+                        <span>{p.service_type}</span>
+                        <span>·</span>
+                        <Star className="w-3 h-3 text-agri-amber" strokeWidth={1.5} />
+                        <span className="tabular-nums">{p.rating}</span>
+                      </p>
+                    </div>
+                    <div className="sm:text-right shrink-0">
+                      <p className="font-medium text-sm tabular-nums text-foreground">₹{p.rate_per_acre}/acre</p>
+                      <p className="text-[11px] text-primary">Verified operator</p>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
+          </div>
 
-            {selectedProvider && (
-              <div className="bg-background p-4 rounded-lg border border-border space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Field area</span>
-                  <span className="tabular-nums text-foreground">{fieldArea} acres</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Rate</span>
-                  <span className="tabular-nums text-foreground">₹{selectedProvider.rate_per_acre}/acre</span>
-                </div>
-                <div className="border-t border-border pt-2 flex justify-between items-baseline">
-                  <span className="font-medium text-foreground">Estimated total</span>
-                  <span className="text-xl font-medium tabular-nums text-primary">₹{estimatedCost.toLocaleString("en-IN")}</span>
-                </div>
+          <div className="pt-4 border-t border-border flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            {selectedProvider ? (
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+                <span className="text-muted-foreground">
+                  Area: <strong className="font-medium tabular-nums text-foreground">{fieldArea} acres</strong>
+                </span>
+                <span className="text-muted-foreground">
+                  Rate: <strong className="font-medium tabular-nums text-foreground">₹{selectedProvider.rate_per_acre}/acre</strong>
+                </span>
+                <span className="text-muted-foreground">
+                  Estimated total:{" "}
+                  <strong className="text-xl font-medium tabular-nums text-primary ml-1">
+                    ₹{estimatedCost.toLocaleString("en-IN")}
+                  </strong>
+                </span>
               </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">Select a service provider to preview estimated total.</div>
             )}
 
-            <Button onClick={handleSubmitBooking} disabled={submitting} className="w-full h-11">
+            <Button onClick={handleSubmitBooking} disabled={submitting} className="w-full lg:w-auto lg:min-w-[240px] h-11">
               {submitting ? <AgriLoaderIcon variant="delivery" size="xs" /> : null}
               {submitting ? "Processing your order..." : "Submit booking request"}
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </CardContent>
+      </Card>
 
-        {/* Booking tracker */}
-        <Card className="lg:col-span-5">
-          <CardHeader className="border-b border-border pb-4">
-            <CardTitle>Booking status</CardTitle>
-            <CardDescription>Live updates broadcast from spray operators</CardDescription>
-          </CardHeader>
-          <CardContent className="pt-4 space-y-3">
-            {bookings.length === 0 ? (
-              <div className="text-center py-10 text-muted-foreground text-sm">
-                <Wrench className="w-7 h-7 mx-auto mb-2 opacity-30" strokeWidth={1.5} />
-                <p>No active spray requests yet.</p>
-              </div>
-            ) : (
-              bookings.map((b) => (
-                <div key={b.id} className="p-4 rounded-lg border border-border bg-background space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs text-muted-foreground">{b.spray_type}</p>
-                      <h3 className="font-medium text-foreground text-sm truncate">{b.crop}</h3>
-                    </div>
-                    <span className="meta-mono text-[11px] text-muted-foreground shrink-0">{b.booking_id}</span>
-                  </div>
-
-                  <div>{getStatusBadge(b.status)}</div>
-
-                  <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-border">
-                    <div>
-                      <p className="text-muted-foreground">Area / date</p>
-                      <p className="text-foreground tabular-nums mt-0.5">{b.field_area} ac · {new Date(b.booking_date).toLocaleDateString("en-IN")}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-muted-foreground">Estimated cost</p>
-                      <p className="font-medium text-foreground tabular-nums mt-0.5">₹{b.estimated_cost}</p>
-                    </div>
-                  </div>
-
-                  <div className="text-xs space-y-1 text-muted-foreground">
-                    <p className="flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">{b.provider_name} · {b.provider_phone}</span>
-                    </p>
-                    <p className="flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">{b.field_location}</span>
-                    </p>
-                  </div>
-
-                  {b.status === "PENDING" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleCancelBooking(b.id)}
-                      className="w-full text-destructive hover:text-destructive"
-                    >
-                      Cancel request
-                    </Button>
-                  )}
+      {/* Compact single-row latest booking preview linking directly to full-width history page */}
+      {latestBooking && (
+        <Card className="w-full bg-card border-border">
+          <CardContent className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 min-w-0">
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground">Latest booking</p>
+                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                  <span className="font-medium text-sm text-foreground">{latestBooking.crop}</span>
+                  <span className="meta-mono text-[11px] text-muted-foreground">{latestBooking.booking_id}</span>
+                  {getStatusBadge(latestBooking.status)}
                 </div>
-              ))
-            )}
+              </div>
+              <span className="text-xs text-muted-foreground inline-flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                {latestBooking.provider_name}
+              </span>
+              <span className="text-xs text-muted-foreground inline-flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                {latestBooking.field_location}
+              </span>
+              <span className="text-xs font-medium tabular-nums text-foreground">
+                {latestBooking.field_area} ac · ₹{Number(latestBooking.estimated_cost || 0).toLocaleString("en-IN")}
+              </span>
+            </div>
+
+            <Button asChild variant="outline" size="sm" className="self-start lg:self-auto shrink-0 gap-1.5">
+              <Link to="/farmer/spray-booking/history">
+                View all bookings ({bookings.length})
+                <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </Link>
+            </Button>
           </CardContent>
         </Card>
-      </div>
+      )}
     </div>
   );
 };
