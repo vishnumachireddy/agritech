@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { BarChart3, AlertCircle, ArrowRight, CheckCircle, MapPin, TrendingUp, Star, Package, Users, Calendar, Sprout, Plus, Edit3, CheckCircle2 } from "lucide-react";
+import { BarChart3, AlertCircle, ArrowRight, CheckCircle, MapPin, TrendingUp, Star, Package, Users, Calendar, Sprout, Plus, Edit3, CheckCircle2, Sparkles } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -417,7 +417,7 @@ const DemandSupply = () => {
 
       if (!res.ok) throw new Error(`Status ${res.status}`);
 
-      toast.success(`Production batch for ${newCropName} (${expQty} ${newUnit}) published. Buyer notifications sent.`);
+      toast.success(`Production batch for ${newCropName} (${expQty} ${newUnit}) published! Automated notification emails sent to interested buyers.`);
       setShowPublishModal(false);
       setNewCropName("");
       setNewCropVariety("");
@@ -452,7 +452,7 @@ const DemandSupply = () => {
 
       if (!res.ok) throw new Error(`Status ${res.status}`);
 
-      toast.success(`Available quantity for ${editingCrop.name} updated to ${val} ${editingCrop.unit || "kg"}.`);
+      toast.success(`Available quantity for ${editingCrop.name} updated to ${val} ${editingCrop.unit || "kg"}! Milestone emails dispatched.`);
       setEditingCrop(null);
       setEditQty("");
       fetchData();
@@ -476,7 +476,7 @@ const DemandSupply = () => {
 
       if (!res.ok) throw new Error(`Status ${res.status}`);
 
-      toast.success(`${crop.name} marked as harvest ready. Buyers notified.`);
+      toast.success(`🎉 ${crop.name} marked as HARVEST READY! Automated notification emails sent to buyers and logistics team.`);
       fetchData();
     } catch (e: any) {
       toast.error(e.message || "Failed to update status");
@@ -485,54 +485,48 @@ const DemandSupply = () => {
 
   return (
     <div className="animate-fade-in space-y-6">
-      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-            Demand and Supply
+          <h1 className="text-xl sm:text-2xl font-display font-bold text-primary flex items-center gap-2">
+            <Sprout className="w-6 h-6 text-primary flex-shrink-0" /> Market Demand & Production Hub
           </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Publish harvest batches, review buyer bulk requests, and commit production capacity.
-          </p>
+          <p className="text-xs sm:text-sm text-muted-foreground">Manage your crop production batches, publish harvest availability, and meet buyer demand</p>
         </div>
-        <Button onClick={() => setShowPublishModal(true)} size="sm" className="w-full sm:w-auto gap-1.5">
-          <Plus className="w-4 h-4" strokeWidth={1.5} /> Publish batch
+        <Button onClick={() => setShowPublishModal(true)} size="sm" className="w-full sm:w-auto gap-1.5 shadow-sm touch-target">
+          <Plus className="w-4 h-4" /> Publish Production Availability
         </Button>
       </div>
 
-      {/* Concise overview strip */}
-      <div className="bg-card rounded-xl p-5 card-shadow border border-border grid grid-cols-1 md:grid-cols-3 gap-5">
+      {/* Info banner */}
+      <div className="bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 text-center">
         {[
-          { label: "Demand-driven planning", desc: "Review active buyer quantities before committing harvest allocation." },
-          { label: "Direct buyer connection", desc: "List produce straight to bulk purchasers without intermediaries." },
-          { label: "Transparent commitments", desc: "Track fulfilled versus remaining quantities per contract." },
-        ].map((item) => (
-          <div key={item.label} className="space-y-1">
-            <p className="text-sm font-medium text-foreground">{item.label}</p>
-            <p className="text-xs text-muted-foreground leading-relaxed">{item.desc}</p>
+          { icon: AlertCircle, label: "Demand-Driven", desc: "Produce exactly what the market needs for guaranteed sales.", color: "text-primary" },
+          { icon: ArrowRight, label: "Direct Connect", desc: "No middlemen. Connect directly with bulk purchasers.", color: "text-foreground" },
+          { icon: CheckCircle, label: "Higher Margins", desc: "Expect 20-30% higher returns through bulk commitments.", color: "text-primary" },
+        ].map((i) => (
+          <div key={i.label} className="space-y-1">
+            <i.icon className={`w-6 h-6 mx-auto mb-2 ${i.color}`} />
+            <p className="font-semibold text-sm">{i.label}</p>
+            <p className="text-xs text-muted-foreground mt-1">{i.desc}</p>
           </div>
         ))}
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-border overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
+      <div className="flex border-b border-border overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0">
         {[
-          { key: "production" as const, label: "My production", icon: Sprout },
-          { key: "market_demand" as const, label: "Market demand", icon: Package },
-          { key: "regions" as const, label: "Regional demand", icon: TrendingUp },
-          { key: "buyers" as const, label: "Bulk buyers", icon: Star },
+          { key: "production" as const, label: "My Production Availability", icon: Sprout },
+          { key: "market_demand" as const, label: "Market Demand", icon: Package },
+          { key: "regions" as const, label: "High Demand Regions", icon: TrendingUp },
+          { key: "buyers" as const, label: "Bulk Buyers", icon: Star },
         ].map((t) => (
           <button
             key={t.key}
-            type="button"
             onClick={() => setTab(t.key)}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors duration-150 whitespace-nowrap ${
-              tab === t.key
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
+            className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${tab === t.key ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
           >
-            <t.icon className={`w-4 h-4 shrink-0 ${tab === t.key ? "text-primary" : ""}`} strokeWidth={1.5} />
-            {t.label}
+            <t.icon className="w-4 h-4 flex-shrink-0" /> {t.label}
           </button>
         ))}
       </div>
@@ -543,21 +537,21 @@ const DemandSupply = () => {
         </div>
       ) : tab === "production" ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap justify-between items-center gap-2 text-xs text-muted-foreground">
-            <span>Published production batches visible in buyer bulk ordering</span>
-            <span className="meta-mono">{myCrops.length} batch{myCrops.length === 1 ? "" : "es"}</span>
+          <div className="flex justify-between items-center text-xs text-muted-foreground">
+            <span>Your published production batches available for consumer bulk ordering</span>
+            <span>Automated real-time buyer notifications enabled ⚡</span>
           </div>
 
           {myCrops.length === 0 ? (
             <Card className="border-dashed">
               <CardContent className="py-12 text-center">
-                <Sprout className="w-8 h-8 mx-auto text-muted-foreground/40 mb-3" strokeWidth={1.5} />
-                <h3 className="text-base font-medium text-foreground">No production batches published</h3>
+                <Sprout className="w-12 h-12 mx-auto text-muted-foreground mb-4 opacity-20" />
+                <h3 className="text-lg font-medium">No production batches published yet</h3>
                 <p className="text-muted-foreground text-xs mt-1 mb-4">
-                  Publish upcoming crop yields to notify buyers and receive bulk orders.
+                  Publish your upcoming crop yields to notify buyers and receive guaranteed bulk orders.
                 </p>
                 <Button onClick={() => setShowPublishModal(true)} size="sm">
-                  Publish first batch
+                  Publish Your First Batch
                 </Button>
               </CardContent>
             </Card>
@@ -570,67 +564,67 @@ const DemandSupply = () => {
                 const isHarvestReady = status === "harvest_ready" || status === "ready";
 
                 return (
-                  <Card key={crop.id} className="overflow-hidden border-border card-shadow">
-                    <CardHeader className="pb-3 flex-row justify-between items-start gap-2 space-y-0">
-                      <div className="min-w-0">
-                        <CardTitle className="text-base font-medium text-foreground truncate">
+                  <Card key={crop.id} className="overflow-hidden border-border hover:border-primary/40 transition-all card-shadow">
+                    <CardHeader className="pb-2 flex-row justify-between items-start space-y-0">
+                      <div>
+                        <CardTitle className="text-base font-bold text-foreground">
                           {crop.name || crop.crop_name}
                         </CardTitle>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          Variety: <span className="text-foreground">{crop.variety || "Standard"}</span>
+                          Variety: <span className="font-medium text-foreground">{crop.variety || "Standard"}</span>
                         </p>
                       </div>
-                      <Badge variant={isHarvestReady ? "default" : "secondary"} className="shrink-0">
-                        {isHarvestReady ? "Harvest ready" : "Growing"}
+                      <Badge className={isHarvestReady ? "bg-emerald-600 text-white border-none text-[10px]" : "bg-amber-500 text-white border-none text-[10px]"}>
+                        {isHarvestReady ? "Harvest Ready 🎉" : "Growing in Field 🌱"}
                       </Badge>
                     </CardHeader>
-                    <CardContent className="space-y-3 pt-0">
-                      <div className="p-3 bg-background border border-border rounded-lg space-y-1.5 text-xs">
-                        <div className="flex justify-between gap-2">
-                          <span className="text-muted-foreground">Expected harvest</span>
-                          <span className="meta-mono text-foreground">{crop.expected_harvest_date || crop.harvest_date || "Upcoming"}</span>
+                    <CardContent className="space-y-3 pt-1">
+                      <div className="p-2.5 bg-muted/40 rounded-lg space-y-1 text-xs">
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Expected Harvest:</span>
+                          <span className="font-semibold text-foreground">{crop.expected_harvest_date || crop.harvest_date || "Upcoming"}</span>
                         </div>
-                        <div className="flex justify-between gap-2">
-                          <span className="text-muted-foreground">Location</span>
-                          <span className="text-foreground truncate">{crop.location || crop.region || "Andhra Pradesh"}</span>
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Farm Location:</span>
+                          <span className="font-medium text-foreground">{crop.location || crop.region || "Andhra Pradesh"}</span>
                         </div>
-                        <div className="flex justify-between gap-2">
-                          <span className="text-muted-foreground">Target rate</span>
-                          <span className="meta-mono font-medium text-foreground">₹{crop.price || crop.expected_price || 50}/{crop.unit || "kg"}</span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="p-2.5 bg-background rounded-lg border border-border">
-                          <p className="text-muted-foreground">Total expected</p>
-                          <p className="font-medium tabular-nums text-sm text-foreground mt-0.5">{expected.toLocaleString("en-IN")} {crop.unit || "kg"}</p>
-                        </div>
-                        <div className="p-2.5 bg-background rounded-lg border border-primary/25">
-                          <p className="text-primary">Available now</p>
-                          <p className="font-medium tabular-nums text-sm text-foreground mt-0.5">{available.toLocaleString("en-IN")} {crop.unit || "kg"}</p>
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Target Rate:</span>
+                          <span className="font-bold text-primary">₹{crop.price || crop.expected_price || 50} / {crop.unit || "kg"}</span>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border">
+                      <div className="grid grid-cols-2 gap-2 text-center text-xs">
+                        <div className="p-2 bg-muted/30 rounded border border-border/50">
+                          <p className="text-[10px] text-muted-foreground uppercase font-semibold">Total Expected</p>
+                          <p className="font-bold text-sm text-foreground">{expected.toLocaleString()} {crop.unit || "kg"}</p>
+                        </div>
+                        <div className="p-2 bg-primary/5 rounded border border-primary/10">
+                          <p className="text-[10px] text-primary uppercase font-semibold">Available Now</p>
+                          <p className="font-bold text-sm text-primary">{available.toLocaleString()} {crop.unit || "kg"}</p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-border/40">
                         <Button
                           variant="outline"
                           size="sm"
-                          className="text-xs h-9 gap-1.5"
+                          className="text-xs h-8 gap-1"
                           onClick={() => {
                             setEditingCrop(crop);
                             setEditQty(String(available));
                           }}
                         >
-                          <Edit3 className="w-3.5 h-3.5" strokeWidth={1.5} /> Update qty
+                          <Edit3 className="w-3 h-3" /> Update Qty
                         </Button>
                         <Button
                           size="sm"
-                          className="text-xs h-9 gap-1.5"
+                          className="text-xs h-8 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
                           disabled={isHarvestReady}
                           onClick={() => handleMarkHarvestReady(crop)}
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          {isHarvestReady ? "Ready" : "Mark ready"}
+                          <CheckCircle2 className="w-3 h-3" />
+                          {isHarvestReady ? "Harvested" : "Harvest Ready"}
                         </Button>
                       </div>
                     </CardContent>
@@ -643,51 +637,53 @@ const DemandSupply = () => {
       ) : tab === "market_demand" ? (
         marketDemands.length === 0 ? (
           <Card className="border-dashed">
-            <CardContent className="py-12 text-center text-muted-foreground text-sm">
-              No active bulk demands at the moment.
+            <CardContent className="py-12 text-center text-muted-foreground">
+              No active bulk demands at the moment. Check back soon.
             </CardContent>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {marketDemands.map((demand) => (
-              <Card key={demand.id} className="overflow-hidden border-border card-shadow">
-                <CardHeader className="pb-3 flex-row justify-between items-start gap-2 space-y-0">
-                  <div className="space-y-1 min-w-0">
-                    <CardTitle className="text-base font-medium truncate">{demand.crop_name}</CardTitle>
+              <Card key={demand.id} className="overflow-hidden border-border hover:border-primary/30 transition-all card-shadow">
+                <CardHeader className="pb-3 flex-row justify-between items-start space-y-0">
+                  <div className="space-y-1">
+                    <CardTitle className="text-lg font-bold">{demand.crop_name}</CardTitle>
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} /> {demand.region}
+                      <MapPin className="w-3 h-3" /> {demand.region}
                     </div>
                   </div>
-                  <Badge variant="secondary" className="shrink-0">Bulk</Badge>
+                  <Badge variant="outline" className="text-[10px] border-primary/20 text-primary bg-primary/5 uppercase tracking-wider">
+                    Bulk Order
+                  </Badge>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="p-2.5 rounded-lg bg-background border border-border">
-                      <p className="text-muted-foreground">Required</p>
-                      <p className="font-medium tabular-nums text-sm text-foreground mt-0.5">{demand.total_quantity} {demand.bulk_orders?.unit || "kg"}</p>
+                    <div className="p-2 rounded-lg bg-muted/50">
+                      <p className="text-muted-foreground mb-1">Total Required</p>
+                      <p className="font-bold text-sm text-foreground">{demand.total_quantity} {demand.bulk_orders?.unit || "kg"}</p>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-background border border-primary/25">
-                      <p className="text-primary">Committed</p>
-                      <p className="font-medium tabular-nums text-sm text-foreground mt-0.5">{getTotalCommitted(demand)} {demand.bulk_orders?.unit || "kg"}</p>
+                    <div className="p-2 rounded-lg bg-primary/5">
+                      <p className="text-primary mb-1">Commitments</p>
+                      <p className="font-bold text-sm text-primary">{getTotalCommitted(demand)} {demand.bulk_orders?.unit || "kg"}</p>
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="flex justify-between text-xs tabular-nums">
-                      <span className="font-medium text-foreground">{getPercentage(demand)}% fulfilled</span>
-                      <span className="text-muted-foreground">Remaining: {Math.max(0, demand.total_quantity - getTotalCommitted(demand))} {demand.bulk_orders?.unit || "kg"}</span>
+                    <div className="flex justify-between text-[11px] font-medium">
+                      <span>{getPercentage(demand)}% Fulfilled</span>
+                      <span className="text-muted-foreground">Needed: {Math.max(0, demand.total_quantity - getTotalCommitted(demand))} {demand.bulk_orders?.unit || "kg"}</span>
                     </div>
                     <Progress value={getPercentage(demand)} className="h-1.5" />
                   </div>
 
-                  <div className="space-y-1 pt-2 border-t border-border text-xs text-muted-foreground">
-                    <div className="flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      <span>{demand.farmer_commitments?.length || 0} farmers joined</span>
+                  <div className="space-y-2 pt-1 border-t border-border/50">
+                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <Users className="w-3 h-3" />
+                      <span>{demand.farmer_commitments?.length || 0} Farmers Joined</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      <span className="meta-mono">Delivery: {demand.bulk_orders?.expected_delivery_start ? new Date(demand.bulk_orders.expected_delivery_start).toLocaleDateString("en-IN") : "TBD"}</span>
+                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <Calendar className="w-3 h-3" />
+                      <span>Delivery: {demand.bulk_orders?.expected_delivery_start ? new Date(demand.bulk_orders.expected_delivery_start).toLocaleDateString() : 'TBD'}</span>
                     </div>
                   </div>
 
@@ -696,7 +692,7 @@ const DemandSupply = () => {
                     onClick={() => setSelectedDemand(demand)}
                     disabled={getPercentage(demand) >= 100}
                   >
-                    {getPercentage(demand) >= 100 ? "Fulfilled" : "Commit supply"}
+                    {getPercentage(demand) >= 100 ? "Fulfilled" : "I Will Produce"}
                   </Button>
                 </CardContent>
               </Card>
@@ -705,33 +701,31 @@ const DemandSupply = () => {
         )
       ) : tab === "regions" ? (
         regions.length === 0 ? (
-          <p className="text-muted-foreground text-sm">No regional data available yet.</p>
+          <p className="text-muted-foreground">No regional data available yet.</p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {regions.map((r) => (
-              <div key={r.name} className={`bg-card rounded-xl p-5 card-shadow border ${r.shortage ? "border-destructive/30" : "border-border"}`}>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <MapPin className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
-                    <span className="font-medium text-foreground truncate">{r.name}</span>
+              <div key={r.name} className={`bg-card rounded-xl p-5 card-shadow border ${r.shortage ? "border-agri-red/30 bg-agri-red/5" : "border-border"}`}>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <MapPin className="w-4 h-4 text-agri-red" />
+                    <span className="font-bold text-foreground">{r.name}</span>
                   </div>
-                  <Badge variant={r.demand === "HIGH" ? "destructive" : "secondary"} className="capitalize shrink-0">
-                    {r.demand.toLowerCase()} demand
+                  <Badge variant={r.demand === "HIGH" ? "destructive" : "secondary"} className="text-xs">
+                    {r.demand} DEMAND
                   </Badge>
                 </div>
-                <div className="space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Registered farmers</span>
-                    <span className="font-medium tabular-nums text-foreground">{r.farmerCount}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Growth potential</span>
-                    <span className="font-medium tabular-nums text-primary">{r.potential}</span>
-                  </div>
+                <div className="flex items-center justify-between text-xs text-muted-foreground mb-3">
+                  <span>Registered Farmers</span>
+                  <span className="font-semibold text-foreground">{r.farmerCount}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs text-muted-foreground mb-3">
+                  <span>Growth Potential</span>
+                  <span className="font-semibold text-emerald-600">{r.potential}</span>
                 </div>
                 {r.shortage && (
-                  <p className="mt-3 text-xs text-destructive bg-destructive/10 p-2.5 rounded-lg border border-destructive/20">
-                    Supply deficit detected in this region.
+                  <p className="text-xs text-agri-red font-semibold bg-agri-red/10 p-2 rounded-lg">
+                    ⚠️ Regional supply deficit detected. Immediate demand for local produce.
                   </p>
                 )}
               </div>
@@ -740,31 +734,29 @@ const DemandSupply = () => {
         )
       ) : (
         buyers.length === 0 ? (
-          <p className="text-muted-foreground text-sm">No buyers found.</p>
+          <p className="text-muted-foreground">No buyers found.</p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {buyers.map((b) => (
               <div key={b.name} className="bg-card rounded-xl p-5 card-shadow border border-border">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="font-medium text-foreground truncate">{b.name}</span>
-                  <Badge variant="outline" className="shrink-0">Active</Badge>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-bold text-foreground">{b.name}</span>
+                  <Badge variant="outline" className="text-xs text-primary border-primary/20">Active Buyer</Badge>
                 </div>
                 <div className="flex items-center gap-1 text-xs text-muted-foreground mb-3">
-                  <MapPin className="w-3.5 h-3.5" strokeWidth={1.5} /> {b.region}
+                  <MapPin className="w-3 h-3" /> {b.region}
                 </div>
-                <div className="space-y-1.5 text-xs pt-3 border-t border-border">
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Crop</span>
-                    <span className="font-medium text-foreground">{b.crop}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Target rate</span>
-                    <span className="meta-mono font-medium text-foreground">₹{b.price}/kg</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Volume</span>
-                    <span className="tabular-nums font-medium text-foreground">{b.yield.toLocaleString("en-IN")} kg</span>
-                  </div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="text-muted-foreground">Desired Crop</span>
+                  <span className="font-semibold">{b.crop}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="text-muted-foreground">Target Price</span>
+                  <span className="font-semibold text-foreground">₹{b.price}/kg</span>
+                </div>
+                <div className="flex items-center justify-between text-xs mb-3">
+                  <span className="text-muted-foreground">Total Production</span>
+                  <span className="font-semibold">{b.yield} kg</span>
                 </div>
               </div>
             ))}
@@ -955,8 +947,8 @@ const DemandSupply = () => {
           </DialogHeader>
           {selectedDemand && (
             <div className="space-y-6 py-4">
-              <div className="p-4 rounded-lg bg-background border border-border">
-                <p className="text-xs text-muted-foreground mb-1">Order details</p>
+              <div className="p-4 rounded-xl bg-primary/5 border border-primary/10">
+                <p className="text-xs text-primary font-semibold uppercase tracking-wider mb-1">Order Details</p>
                 <div className="flex justify-between items-baseline">
                   <h4 className="text-xl font-bold">{selectedDemand.crop_name}</h4>
                   <p className="text-sm font-medium">{selectedDemand.total_quantity} {selectedDemand.bulk_orders?.unit || "kg"}</p>

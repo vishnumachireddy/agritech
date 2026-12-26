@@ -6,8 +6,6 @@ import { AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { BrandMark } from "@/components/BrandMark";
-import { ArrowLeft, Eye, EyeOff, Sprout, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { API_BASE } from "@/config";
 
@@ -16,7 +14,6 @@ const Login = () => {
   const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -26,7 +23,7 @@ const Login = () => {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password })
       });
 
       const data = await res.json();
@@ -35,7 +32,7 @@ const Login = () => {
       }
 
       login(data.user, data.token);
-      toast.success(`Signed in as ${data.user.full_name || "user"}`);
+      toast.success(`Welcome back, ${data.user.full_name || 'User'}!`);
 
       if (data.user?.role === "consumer") {
         navigate("/consumer/dashboard");
@@ -43,7 +40,7 @@ const Login = () => {
         navigate("/farmer/dashboard");
       }
     } catch (err: any) {
-      toast.error(err.message || "Sign in failed. Please check your credentials.");
+      toast.error(err.message || "Login failed. Please check your credentials.");
     } finally {
       setLoading(false);
     }
@@ -52,137 +49,81 @@ const Login = () => {
   const fillDemo = (demoEmail: string, demoPass: string, roleLabel: string) => {
     setEmail(demoEmail);
     setPassword(demoPass);
-    toast.info(`Filled ${roleLabel} demo credentials. Select Sign in to continue.`);
+    toast.info(`Filled ${roleLabel} demo credentials. Click "Sign In" to proceed.`);
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <header className="h-16 px-4 sm:px-6 flex items-center justify-between max-w-[1280px] w-full mx-auto">
-        <Link to="/" className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg">
-          <BrandMark size="sm" />
-        </Link>
-        <Link
-          to="/"
-          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors duration-150"
-        >
-          <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
-          Back to home
-        </Link>
-      </header>
-
-      <main className="flex-1 flex items-center justify-center px-4 py-8 pb-24">
-        <Card className="w-full max-w-md border-border">
-          <CardHeader className="space-y-1.5 px-6 pt-6 pb-4">
-            <CardTitle className="text-2xl font-medium tracking-[-0.02em] text-foreground">
-              Sign in to AgroSmart AI
-            </CardTitle>
-            <CardDescription className="text-sm">
-              Enter your email and password. Your farmer or buyer workspace opens automatically.
-            </CardDescription>
-          </CardHeader>
-
-          <CardContent className="px-6 pb-6">
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-sm font-medium">
-                  Email address
-                </Label>
-                <Input
-                  id="email"
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
-                  required
-                  className="h-10 text-sm"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="password" className="text-sm font-medium">
-                  Password
-                </Label>
-                <div className="relative">
-                  <Input
-                    id="password"
-                    type={showPassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter password"
-                    required
-                    className="h-10 pr-10 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    className="absolute right-0 top-0 h-10 w-10 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors duration-150"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="w-4 h-4" strokeWidth={1.5} />
-                    ) : (
-                      <Eye className="w-4 h-4" strokeWidth={1.5} />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <Button type="submit" className="w-full h-11 text-sm font-medium mt-2" disabled={loading}>
-                {loading ? (
-                  <>
-                    <AgriLoaderIcon variant="sprout" size="xs" />
-                    Signing in...
-                  </>
-                ) : (
-                  "Sign in"
-                )}
-              </Button>
-            </form>
-
-            <div className="mt-6 pt-5 border-t border-border space-y-3">
-              <div>
-                <p className="text-xs font-medium text-foreground">Demo accounts</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Select a role to fill the form above, then sign in.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => fillDemo("farmer@agri.com", "farmer123", "Farmer")}
-                  className="flex flex-col items-start gap-1 rounded-lg border border-border bg-background hover:bg-muted px-3 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-                    <Sprout className="w-3.5 h-3.5 text-primary" strokeWidth={1.5} />
-                    Farmer demo
-                  </span>
-                  <span className="meta-mono text-[11px] text-muted-foreground">farmer@agri.com</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillDemo("consumer@agri.com", "consumer123", "Consumer")}
-                  className="flex flex-col items-start gap-1 rounded-lg border border-border bg-background hover:bg-muted px-3 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-                    <ShoppingCart className="w-3.5 h-3.5 text-muted-foreground" strokeWidth={1.5} />
-                    Consumer demo
-                  </span>
-                  <span className="meta-mono text-[11px] text-muted-foreground">consumer@agri.com</span>
-                </button>
-              </div>
+    <div className="min-h-screen flex items-center justify-center bg-background p-3 sm:p-4">
+      <Card className="w-full max-w-md shadow-md border-border">
+        <CardHeader className="text-center px-4 sm:px-6">
+          <div className="mx-auto w-12 h-12 rounded-full agri-gradient flex items-center justify-center mb-2">
+            <span className="text-lg font-bold text-primary-foreground">A</span>
+          </div>
+          <CardTitle className="font-display text-xl sm:text-2xl">Welcome to AgriAssist</CardTitle>
+          <CardDescription className="text-xs sm:text-sm">Sign in with your email & password. Your account role is loaded automatically.</CardDescription>
+        </CardHeader>
+        <CardContent className="px-4 sm:px-6">
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required className="h-10 text-sm" />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required className="h-10 text-sm" />
+            </div>
+            <Button type="submit" className="w-full h-10 text-sm font-semibold" disabled={loading}>
+              {loading ? (
+                <>
+                  <AgriLoaderIcon variant="sprout" size="xs" className="mr-1.5" />
+                  Signing in...
+                </>
+              ) : (
+                "Sign In"
+              )}
+            </Button>
+          </form>
 
-            <p className="text-center text-sm text-muted-foreground mt-6">
-              New to AgroSmart AI?{" "}
-              <Link to="/auth/register" className="text-primary font-medium hover:underline">
-                Create account
-              </Link>
-            </p>
-          </CardContent>
-        </Card>
-      </main>
+          {/* Demo Account Fill Shortcuts */}
+          <div className="mt-6 pt-5 border-t border-border space-y-3">
+            <div className="text-center">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Testing Demo Accounts (Auto-fill)
+              </span>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Clicking fills demo credentials into the form above so you can click Sign In.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full text-xs font-medium border-primary/30 hover:bg-primary/10 hover:text-primary flex flex-col h-auto py-2.5"
+                onClick={() => fillDemo("farmer@agri.com", "farmer123", "Farmer")}
+              >
+                <span className="font-bold text-foreground">🚜 Auto-fill Farmer Demo</span>
+                <span className="text-[10px] text-muted-foreground">farmer@agri.com</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full text-xs font-medium border-foreground/20 hover:bg-muted hover:text-foreground flex flex-col h-auto py-2.5"
+                onClick={() => fillDemo("consumer@agri.com", "consumer123", "Consumer")}
+              >
+                <span className="font-bold text-foreground">🛒 Auto-fill Consumer Demo</span>
+                <span className="text-[10px] text-muted-foreground">consumer@agri.com</span>
+              </Button>
+            </div>
+          </div>
+
+          <p className="text-center text-sm text-muted-foreground mt-4">
+            Don't have an account?{" "}
+            <Link to="/auth/register" className="text-primary underline">Create Account</Link>
+          </p>
+        </CardContent>
+      </Card>
     </div>
   );
 };

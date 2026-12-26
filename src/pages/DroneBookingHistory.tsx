@@ -298,7 +298,7 @@ const DroneBookingHistory = () => {
                     <p className="text-xs text-muted-foreground">{b.spray_type}</p>
                     <h2 className="font-medium text-foreground text-base truncate">{b.crop}</h2>
                   </div>
-                  <span className="meta-mono text-[11px] text-muted-foreground shrink-0">{b.booking_id}</span>
+                  <span className="font-mono text-[11px] font-bold text-muted-foreground shrink-0">{b.booking_id}</span>
                 </div>
 
                 <div>{getStatusBadge(b.status)}</div>

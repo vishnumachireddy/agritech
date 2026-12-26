@@ -113,13 +113,9 @@ const AgriMarket = () => {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="pb-5 border-b border-border">
-        <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-          Agri Market
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Browse available crop yields from registered farmers and request orders directly.
-        </p>
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold text-foreground">Agri Market</h1>
+        <p className="text-muted-foreground text-xs sm:text-sm">Browse available crops from registered farmers</p>
       </div>
 
       {/* Filters */}

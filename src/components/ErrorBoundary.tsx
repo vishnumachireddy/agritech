@@ -62,18 +62,18 @@ export class ErrorBoundary extends Component<Props, State> {
 
       return (
         <div className="min-h-screen flex items-center justify-center bg-background px-4 py-8">
-          <div className="max-w-md w-full bg-card border border-border rounded-xl p-6 text-center space-y-4 animate-fade-in">
-            <div className="w-11 h-11 rounded-lg bg-destructive/10 text-destructive flex items-center justify-center mx-auto">
-              <AlertTriangle className="w-5 h-5" strokeWidth={1.5} />
+          <div className="max-w-md w-full bg-card border border-border/80 rounded-2xl shadow-xl p-6 text-center space-y-4 animate-in fade-in zoom-in-95 duration-200">
+            <div className="w-14 h-14 rounded-full bg-destructive/10 text-destructive flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-7 h-7" />
             </div>
 
             <div className="space-y-1.5">
-              <h2 className="text-lg font-medium text-foreground">
+              <h2 className="text-xl font-bold text-foreground">
                 {isTelugu
                   ? "సమస్య ఎదురైంది (Something went wrong)"
                   : "Something went wrong"}
               </h2>
-              <p className="text-[13px] text-muted-foreground leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 {isTelugu
                   ? "పేజీని లోడ్ చేయడంలో చిన్న లోపం జరిగింది. పేజీని రీలోడ్ చేసి మళ్లీ ప్రయత్నించండి."
                   : "An unexpected error occurred while rendering this page. You can safely reload the page or return to the home screen."}

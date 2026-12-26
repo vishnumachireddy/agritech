@@ -127,7 +127,7 @@ const AnimatedVehicleMarker = ({ targetPos, prevPos }: { targetPos: [number, num
   return (
     <Marker ref={markerRef} position={currentPos} icon={createVehicleIcon(bearing)}>
       <Popup>
-        <div className="text-sm font-medium">Delivery in progress</div>
+        <div className="text-sm font-medium">🚚 Delivery In Progress</div>
         <div className="text-xs text-gray-500">
           {currentPos[0].toFixed(5)}, {currentPos[1].toFixed(5)}
         </div>
@@ -248,31 +248,35 @@ const LiveTrackingMap = ({ orderId, consumerLat, consumerLng, initialFarmerLat, 
   return (
     <div className="space-y-4">
       {/* Live ETA Banner */}
-      <div className="bg-background border border-border rounded-xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-primary/10 border border-primary/20 rounded-xl p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs text-muted-foreground">Estimated arrival</p>
-            <p className="text-xl sm:text-2xl font-medium tabular-nums text-foreground mt-0.5">
+            <p className="text-[10px] sm:text-xs text-muted-foreground uppercase tracking-wider">Estimated Arrival</p>
+            <p className="text-xl sm:text-2xl font-bold text-foreground">
               {etaSeconds !== null ? formatEta(etaSeconds) : "Calculating..."}
             </p>
           </div>
           <div className="text-right">
-            <p className="text-xs text-muted-foreground">Distance</p>
-            <p className="text-base sm:text-lg font-medium tabular-nums text-foreground mt-0.5">
-              {routeInfo ? formatDistance(routeInfo.distance) : "—"}
+            <p className="text-[10px] sm:text-xs text-muted-foreground uppercase tracking-wider">Distance</p>
+            <p className="text-base sm:text-lg font-semibold text-foreground">
+              {routeInfo ? formatDistance(routeInfo.distance) : "..."}
             </p>
           </div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-primary/25 bg-primary/10">
-            <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-            <span className="meta-mono text-[11px] font-medium text-primary">Live</span>
+          <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 bg-primary/20 rounded-full">
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
+            </span>
+            <span className="text-xs font-medium text-primary">LIVE</span>
           </div>
         </div>
 
-        <div className="mt-4">
-          <Progress value={getProgressPercent()} className="h-1.5" />
-          <div className="flex justify-between mt-1.5 text-[11px] text-muted-foreground">
-            <span>Picked up</span>
-            <span>In transit</span>
+        {/* Progress bar */}
+        <div className="mt-3">
+          <Progress value={getProgressPercent()} className="h-2" />
+          <div className="flex justify-between mt-1 text-[10px] text-muted-foreground">
+            <span>Picked Up</span>
+            <span>On the way</span>
             <span>Arriving</span>
           </div>
         </div>
@@ -280,21 +284,21 @@ const LiveTrackingMap = ({ orderId, consumerLat, consumerLng, initialFarmerLat, 
 
       {/* Contact */}
       {(farmerPhone || farmerName) && (
-        <div className="flex items-center justify-between bg-background border border-border rounded-lg px-4 py-2.5">
+        <div className="flex items-center justify-between bg-accent/50 rounded-lg px-3 sm:px-4 py-2 sm:py-2.5">
           <div className="text-xs sm:text-sm">
             <span className="text-muted-foreground">Delivery by </span>
             <span className="font-medium text-foreground">{farmerName || "Farmer"}</span>
           </div>
           {farmerPhone && (
-            <Button size="sm" variant="outline" className="gap-1.5 h-8" onClick={() => window.open(`tel:${farmerPhone}`)}>
-              <Phone className="w-3.5 h-3.5" strokeWidth={1.5} /> Call
+            <Button size="sm" variant="outline" className="gap-1.5 h-8 touch-target" onClick={() => window.open(`tel:${farmerPhone}`)}>
+              <Phone className="w-3.5 h-3.5" /> Call
             </Button>
           )}
         </div>
       )}
 
       {/* Map */}
-      <div className="w-full h-[260px] sm:h-[360px] rounded-xl overflow-hidden border border-border">
+      <div className="w-full h-[260px] sm:h-[350px] rounded-xl overflow-hidden border border-border shadow-sm">
         <MapContainer center={center} zoom={13} style={{ height: "100%", width: "100%" }} scrollWheelZoom={true}>
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -305,7 +309,7 @@ const LiveTrackingMap = ({ orderId, consumerLat, consumerLng, initialFarmerLat, 
           {routeInfo?.coordinates && (
             <Polyline
               positions={routeInfo.coordinates}
-              pathOptions={{ color: "#29603b", weight: 4, opacity: 0.9 }}
+              pathOptions={{ color: "hsl(142, 76%, 36%)", weight: 5, opacity: 0.8 }}
             />
           )}
 
@@ -313,7 +317,7 @@ const LiveTrackingMap = ({ orderId, consumerLat, consumerLng, initialFarmerLat, 
 
           <Marker position={consumerPos} icon={consumerIcon}>
             <Popup>
-              <div className="text-sm font-medium">Delivery location</div>
+              <div className="text-sm font-medium">📍 Delivery Location</div>
             </Popup>
           </Marker>
         </MapContainer>
@@ -321,11 +325,11 @@ const LiveTrackingMap = ({ orderId, consumerLat, consumerLng, initialFarmerLat, 
 
       {/* Legend */}
       <div className="flex items-center gap-4 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-primary inline-block" /> Delivery vehicle
+        <span className="flex items-center gap-1">
+          <span className="w-3 h-3 rounded-full bg-green-600 inline-block" /> Delivery Vehicle
         </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-destructive inline-block" /> Destination
+        <span className="flex items-center gap-1">
+          <span className="w-3 h-3 rounded-full bg-red-500 inline-block" /> Your Location
         </span>
       </div>
     </div>

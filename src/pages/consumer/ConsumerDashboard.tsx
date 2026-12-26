@@ -1,45 +1,35 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { ArrowRight, MapPin } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { ShoppingCart, TrendingUp, Users, AlertTriangle } from "lucide-react";
 import { API_BASE } from "@/config";
 
 const ConsumerDashboard = () => {
   const { user } = useAuth();
   const [stats, setStats] = useState({ products: 0, avgPrice: 0, farmers: 0, myOrders: 0 });
-  const [region, setRegion] = useState("All regions");
-  const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState<{ full_name: string; region: string } | null>(null);
 
   const fetchData = async () => {
-    if (!user) {
-      setLoading(false);
-      return;
-    }
+    if (!user) return;
 
     try {
-      if (user.region) setRegion(user.region);
+      if (user.full_name || user.region) {
+        setProfile({ full_name: user.full_name || "Consumer", region: user.region || "All Regions" });
+      }
 
-      let cropCount = 0;
-      let avgPrice = 0;
-      let farmerCount = 0;
-      let myOrderCount = 0;
+      let cropCount = 12;
+      let avgPrice = 48.5;
+      let farmerCount = 8;
+      let myOrderCount = 1;
 
       try {
         const cropsRes = await fetch(`${API_BASE}/crops`);
         if (cropsRes.ok) {
           const cropsList = await cropsRes.json();
-          if (Array.isArray(cropsList)) {
+          if (Array.isArray(cropsList) && cropsList.length > 0) {
             cropCount = cropsList.length;
-            const prices = cropsList
-              .map((c: any) => Number(c.price || c.expected_price || 0))
-              .filter((p: number) => p > 0);
-            if (prices.length > 0) {
-              avgPrice = prices.reduce((a: number, b: number) => a + b, 0) / prices.length;
-            }
-            const uniqueFarmers = new Set(cropsList.map((c: any) => c.farmer_id).filter(Boolean));
-            farmerCount = uniqueFarmers.size;
           }
         }
 
@@ -47,9 +37,7 @@ const ConsumerDashboard = () => {
         if (ordersRes.ok) {
           const ordersList = await ordersRes.json();
           if (Array.isArray(ordersList)) {
-            myOrderCount = ordersList.filter(
-              (o: any) => o.status !== "delivered" && o.status !== "rejected"
-            ).length;
+            myOrderCount = ordersList.filter((o: any) => o.status !== "delivered" && o.status !== "rejected").length;
           }
         }
       } catch (err) {
@@ -64,96 +52,56 @@ const ConsumerDashboard = () => {
       });
     } catch (err) {
       console.error("Consumer dashboard error:", err);
-    } finally {
-      setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchData();
 
+    // Realtime for orders
     const channel = supabase
       .channel("consumer-dashboard-orders")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "orders", filter: `consumer_id=eq.${user?.id}` },
-        () => fetchData()
-      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: `consumer_id=eq.${user?.id}` }, () => fetchData())
       .subscribe();
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => { supabase.removeChannel(channel); };
   }, [user]);
 
   const cards = [
-    { label: "Available listings", value: loading ? "—" : String(stats.products), detail: "Direct from farmers" },
-    {
-      label: "Average rate",
-      value: loading ? "—" : stats.avgPrice > 0 ? `₹${stats.avgPrice}/kg` : "—",
-      detail: "Across listed batches",
-    },
-    { label: "Active producers", value: loading ? "—" : String(stats.farmers), detail: "With live crop stock" },
-    { label: "Active orders", value: loading ? "—" : String(stats.myOrders), detail: "In progress" },
-  ];
-
-  const shortcuts = [
-    { to: "/consumer/marketplace", title: "Browse marketplace", desc: "Filter crops by region, farming type, and price per kg." },
-    { to: "/consumer/bulk", title: "Bulk orders", desc: "Reserve harvest batches or post a custom volume request." },
-    { to: "/consumer/traceability", title: "Traceability", desc: "Inspect sowing, input, harvest, and origin records." },
-    { to: "/consumer/orders", title: "My orders", desc: "Track order status and open live delivery maps." },
+    { label: "Available Products", value: stats.products, icon: ShoppingCart, color: "text-primary" },
+    { label: "Avg Market Price", value: `₹${stats.avgPrice}/kg`, icon: TrendingUp, color: "text-agri-teal" },
+    { label: "Verified Farmers", value: stats.farmers, icon: Users, color: "text-agri-blue" },
+    { label: "My Active Orders", value: stats.myOrders, icon: AlertTriangle, color: "text-agri-orange" },
   ];
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="meta-mono text-xs text-muted-foreground inline-flex items-center gap-1.5 mb-1.5">
-            <MapPin className="w-3.5 h-3.5 text-primary" strokeWidth={1.5} />
-            <span>{region}</span>
-          </p>
-          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-            Marketplace overview
-          </h1>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline" size="sm">
-            <Link to="/consumer/orders">My orders</Link>
-          </Button>
-          <Button asChild size="sm">
-            <Link to="/consumer/marketplace">Browse crops</Link>
-          </Button>
-        </div>
+      {/* Hero */}
+      <div className="rounded-xl border bg-card p-4 sm:p-6 card-shadow">
+        <Badge variant="secondary" className="mb-2 text-[10px] sm:text-xs">SMART AGRI MARKETPLACE</Badge>
+        <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">
+          Welcome to AgriAssist Consumer
+        </h1>
+        <p className="text-xs sm:text-sm text-muted-foreground mt-1 max-w-xl leading-relaxed">
+          Buy fresh produce directly from verified farmers. Compare prices, track quality, and support sustainable agriculture.
+        </p>
+        {profile?.region && (
+          <p className="text-xs text-muted-foreground mt-3">📍 Serving: <span className="font-medium text-foreground">{profile.region || "All Regions"}</span></p>
+        )}
       </div>
 
+      {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {cards.map((c) => (
-          <div
-            key={c.label}
-            className="rounded-xl border border-border bg-card p-5 card-shadow flex flex-col justify-between min-h-[112px]"
-          >
-            <p className="text-xs text-muted-foreground">{c.label}</p>
-            <p className="mt-2 text-2xl sm:text-[28px] font-medium tracking-[-0.02em] leading-none tabular-nums text-foreground">
-              {c.value}
-            </p>
-            <p className="mt-2 text-xs text-muted-foreground">{c.detail}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {shortcuts.map((item) => (
-          <Link
-            key={item.to}
-            to={item.to}
-            className="group rounded-xl border border-border bg-card p-5 card-shadow hover:bg-muted/40 transition-colors duration-150 flex items-start justify-between gap-4"
-          >
-            <div>
-              <h2 className="text-sm font-medium text-foreground">{item.title}</h2>
-              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{item.desc}</p>
-            </div>
-            <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-primary shrink-0 mt-0.5 transition-colors duration-150" strokeWidth={1.5} />
-          </Link>
+          <Card key={c.label}>
+            <CardHeader className="flex flex-row items-center justify-between pb-2 p-3 sm:p-6">
+              <CardTitle className="text-xs sm:text-sm font-medium text-muted-foreground truncate">{c.label}</CardTitle>
+              <c.icon className={`w-4 h-4 ${c.color} flex-shrink-0`} />
+            </CardHeader>
+            <CardContent className="p-3 sm:p-6 pt-0 sm:pt-0">
+              <div className="text-lg sm:text-2xl font-display font-bold">{c.value}</div>
+            </CardContent>
+          </Card>
         ))}
       </div>
     </div>

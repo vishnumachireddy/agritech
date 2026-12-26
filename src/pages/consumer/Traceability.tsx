@@ -165,7 +165,7 @@ const Traceability = () => {
     { icon: FlaskConical, label: "Fertilizer Applied", date: null, detail: traceData.fertilizer_used || "Organic Fertilizer" },
     { icon: CalendarDays, label: "Harvest", date: traceData.harvest_date, detail: traceData.pesticide_used ? `Pesticide: ${traceData.pesticide_used}` : "No pesticide" },
     { icon: PackageCheck, label: "Packaging", date: traceData.packaging_date, detail: traceData.farm_location ? `Farm: ${traceData.farm_location}` : null },
-    { icon: Truck, label: "Delivery", date: null, detail: selectedOrderData?.status === "delivered" ? "Delivered" : `Status: ${selectedOrderData?.status || "delivered"}` },
+    { icon: Truck, label: "Delivery", date: null, detail: selectedOrderData?.status === "delivered" ? "Delivered ✓" : `Status: ${selectedOrderData?.status || 'delivered'}` },
   ] : [];
 
   if (loading) {
@@ -178,13 +178,9 @@ const Traceability = () => {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="pb-5 border-b border-border">
-        <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-          Traceability
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Inspect sowing, inputs, harvest, packaging, and farm location for an order.
-        </p>
+      <div className="flex items-center gap-2">
+        <ShieldCheck className="w-5 h-5 text-primary flex-shrink-0" />
+        <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">Traceability</h1>
       </div>
 
       {orders.length === 0 ? (

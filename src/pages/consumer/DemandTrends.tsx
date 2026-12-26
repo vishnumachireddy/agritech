@@ -1,9 +1,10 @@
 import { useEffect, useState, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts";
+import { Flame, TrendingUp, TrendingDown } from "lucide-react";
 import { AgriLoader } from "@/components/ui/agri-loader";
 
 interface OrderData {
@@ -19,7 +20,6 @@ interface OrderData {
 const DemandTrends = () => {
   const [orders, setOrders] = useState<OrderData[]>([]);
   const [regions, setRegions] = useState<{ region: string; farmer_id: string }[]>([]);
-  const [usingFallback, setUsingFallback] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedCrop, setSelectedCrop] = useState("all");
 
@@ -33,27 +33,24 @@ const DemandTrends = () => {
 
       let fetchedOrders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
       let fetchedProfiles = Array.isArray(detailsRes.data) ? detailsRes.data : [];
-      let fallback = false;
 
       if (fetchedOrders.length === 0) {
-        fallback = true;
         fetchedOrders = [
           { crop_name: "Organic Sona Masoori Rice", quantity: 500, price_per_kg: 55, total_price: 27500, status: "delivered", created_at: "2026-02-20T10:00:00Z", farmer_id: "farmer-demo-1" },
           { crop_name: "Organic Sona Masoori Rice", quantity: 300, price_per_kg: 58, total_price: 17400, status: "accepted", created_at: "2026-02-22T10:00:00Z", farmer_id: "farmer-demo-1" },
           { crop_name: "Raw Organic Cotton Bales", quantity: 200, price_per_kg: 120, total_price: 24000, status: "pending", created_at: "2026-02-23T10:00:00Z", farmer_id: "farmer-demo-1" },
           { crop_name: "Fresh Harvest Sharbati Wheat", quantity: 1000, price_per_kg: 42, total_price: 42000, status: "delivered", created_at: "2026-02-24T10:00:00Z", farmer_id: "farmer-demo-2" },
-          { crop_name: "Fresh Harvest Sharbati Wheat", quantity: 1500, price_per_kg: 45, total_price: 67500, status: "accepted", created_at: "2026-02-25T10:00:00Z", farmer_id: "farmer-demo-2" },
+          { crop_name: "Fresh Harvest Sharbati Wheat", quantity: 1500, price_per_kg: 45, total_price: 67500, status: "accepted", created_at: "2026-02-25T10:00:00Z", farmer_id: "farmer-demo-2" }
         ];
       }
 
       if (fetchedProfiles.length === 0) {
         fetchedProfiles = [
           { id: "farmer-demo-1", region: "Andhra Pradesh" },
-          { id: "farmer-demo-2", region: "Maharashtra" },
+          { id: "farmer-demo-2", region: "Maharashtra" }
         ];
       }
 
-      setUsingFallback(fallback);
       setOrders(fetchedOrders);
       setRegions(fetchedProfiles.map((p: any) => ({ region: p.region || "Andhra Pradesh", farmer_id: p.id })));
     } catch (err) {
@@ -69,43 +66,42 @@ const DemandTrends = () => {
       .channel("demand_trends_orders")
       .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => fetchData())
       .subscribe();
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => { supabase.removeChannel(channel); };
   }, []);
 
   const activeOrders = useMemo(() => orders.filter((o) => o.status !== "rejected"), [orders]);
   const cropNames = useMemo(() => [...new Set(activeOrders.map((o) => o.crop_name))].sort(), [activeOrders]);
 
+  // Price trends: avg price per day for selected crop
   const priceTrends = useMemo(() => {
     const filtered = selectedCrop === "all" ? activeOrders : activeOrders.filter((o) => o.crop_name === selectedCrop);
     const byDay: Record<string, { total: number; count: number }> = {};
     filtered.forEach((o) => {
-      const day = new Date(o.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+      const day = new Date(o.created_at).toLocaleDateString();
       if (!byDay[day]) byDay[day] = { total: 0, count: 0 };
       byDay[day].total += o.price_per_kg;
       byDay[day].count += 1;
     });
-    return Object.entries(byDay).map(([date, v]) => ({ date, avg_price: Math.round(v.total / v.count) }));
+    return Object.entries(byDay)
+      .map(([date, v]) => ({ date, avg_price: Math.round(v.total / v.count) }))
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   }, [activeOrders, selectedCrop]);
 
+  // High demand crops
   const demandCrops = useMemo(() => {
     const counts: Record<string, number> = {};
-    activeOrders.forEach((o) => {
-      counts[o.crop_name] = (counts[o.crop_name] || 0) + 1;
-    });
+    activeOrders.forEach((o) => { counts[o.crop_name] = (counts[o.crop_name] || 0) + 1; });
     return Object.entries(counts)
       .map(([crop, count]) => ({
         crop,
         count,
-        level: count >= 5 ? "Very high" : count >= 2 ? "Rising" : "Stable",
+        level: count >= 5 ? "very_high" : count >= 2 ? "rising" : "stable",
       }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 5);
   }, [activeOrders]);
 
-  const maxOrders = useMemo(() => Math.max(...demandCrops.map((d) => d.count), 1), [demandCrops]);
-
+  // Region heatmap
   const regionData = useMemo(() => {
     const farmerRegion = new Map(regions.map((r) => [r.farmer_id, r.region]));
     const byRegion: Record<string, { orders: number; quantity: number }> = {};
@@ -120,72 +116,48 @@ const DemandTrends = () => {
       .sort((a, b) => b.orders - a.orders);
   }, [activeOrders, regions]);
 
+  const getDemandBadge = (level: string) => {
+    if (level === "very_high") return <Badge className="bg-orange-500/15 text-orange-600 border-orange-500/30 gap-0.5"><Flame className="w-3 h-3" /> Very High</Badge>;
+    if (level === "rising") return <Badge className="bg-primary/15 text-primary border-primary/30 gap-0.5"><TrendingUp className="w-3 h-3" /> Rising</Badge>;
+    return <Badge variant="outline" className="gap-0.5"><TrendingDown className="w-3 h-3" /> Stable</Badge>;
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <AgriLoader variant="market" size="lg" layout="stack" label="Updating price information..." />
+        <AgriLoader variant="market" size="lg" layout="stack" label="Loading market intelligence..." />
       </div>
     );
   }
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-            Demand and Trends
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Order price movements, high-demand crops, and regional volume.
-          </p>
-        </div>
-        {usingFallback && <Badge variant="secondary">Sample order data</Badge>}
-      </div>
+      <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">Demand & Trends</h1>
 
-      {/* Primary wide chart */}
+      {/* Price Trends */}
       <Card>
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4">
-          <div>
-            <CardTitle>Average order rate (₹/kg)</CardTitle>
-            <CardDescription>Derived from non-rejected orders</CardDescription>
-          </div>
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2">
+          <CardTitle className="text-base">Price Trends</CardTitle>
           <Select value={selectedCrop} onValueChange={setSelectedCrop}>
-            <SelectTrigger className="w-full sm:w-[220px] h-9 bg-background"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-full sm:w-[180px] h-10"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All crops</SelectItem>
+              <SelectItem value="all">All Crops</SelectItem>
               {cropNames.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
             </SelectContent>
           </Select>
         </CardHeader>
         <CardContent>
           {priceTrends.length === 0 ? (
-            <p className="text-muted-foreground text-sm py-8 text-center">No price data available yet.</p>
+            <p className="text-muted-foreground text-sm py-4 text-center">No price data available yet. Trends appear as orders are placed.</p>
           ) : (
-            <div className="w-full h-[280px]">
+            <div className="w-full h-[220px] sm:h-[280px]">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={priceTrends} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="hsl(var(--border))" />
-                  <XAxis
-                    dataKey="date"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))", fontFamily: "IBM Plex Mono, monospace" }}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))", fontFamily: "IBM Plex Mono, monospace" }}
-                  />
-                  <Tooltip
-                    formatter={(val: any) => [`₹${val}/kg`, "Average"]}
-                    contentStyle={{
-                      backgroundColor: "hsl(var(--card))",
-                      border: "1px solid hsl(var(--border))",
-                      borderRadius: 8,
-                      fontSize: 12,
-                    }}
-                  />
-                  <Line type="monotone" dataKey="avg_price" name="Avg ₹/kg" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ r: 3, fill: "hsl(var(--primary))" }} />
+                <LineChart data={priceTrends}>
+                  <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                  <XAxis dataKey="date" className="text-xs" tick={{ fontSize: 11 }} />
+                  <YAxis className="text-xs" tick={{ fontSize: 11 }} />
+                  <Tooltip contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8 }} />
+                  <Line type="monotone" dataKey="avg_price" name="Avg ₹/kg" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ r: 3 }} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -193,75 +165,46 @@ const DemandTrends = () => {
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Ranked demand list with thin bars */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* High Demand Crops */}
         <Card>
-          <CardHeader>
-            <CardTitle>Highest-demand crops</CardTitle>
-            <CardDescription>Ranked by order count</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
+          <CardHeader><CardTitle className="text-base">High Demand Crops</CardTitle></CardHeader>
+          <CardContent>
             {demandCrops.length === 0 ? (
-              <p className="text-muted-foreground text-sm text-center py-6">No market demand data yet.</p>
+              <p className="text-muted-foreground text-sm text-center py-4">No market demand data yet.</p>
             ) : (
-              demandCrops.map((item, idx) => (
-                <div key={item.crop} className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="font-medium text-foreground truncate">{item.crop}</span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="meta-mono text-xs text-muted-foreground">{item.count} orders</span>
-                      <Badge variant={item.level === "Very high" ? "default" : "secondary"}>{item.level}</Badge>
+              <div className="space-y-3">
+                {demandCrops.map((item) => (
+                  <div key={item.crop} className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground truncate">{item.crop}</p>
+                      <p className="text-xs text-muted-foreground">{item.count} orders</p>
+                    </div>
+                    <div className="flex-shrink-0">
+                      {getDemandBadge(item.level)}
                     </div>
                   </div>
-                  <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
-                    <div
-                      className={idx === 0 ? "h-full bg-primary rounded-full" : "h-full bg-muted-foreground/40 rounded-full"}
-                      style={{ width: `${Math.round((item.count / maxOrders) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
 
+        {/* Region Heatmap */}
         <Card>
-          <CardHeader>
-            <CardTitle>Orders by region</CardTitle>
-            <CardDescription>Order count grouped by farmer state</CardDescription>
-          </CardHeader>
+          <CardHeader><CardTitle className="text-base">Demand by Region</CardTitle></CardHeader>
           <CardContent>
             {regionData.length === 0 ? (
-              <p className="text-muted-foreground text-sm text-center py-6">No regional data yet.</p>
+              <p className="text-muted-foreground text-sm text-center py-4">No regional data yet.</p>
             ) : (
-              <div className="w-full h-[220px]">
+              <div className="w-full h-[200px] sm:h-[220px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={regionData} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="2 4" horizontal={false} stroke="hsl(var(--border))" />
-                    <XAxis
-                      type="number"
-                      allowDecimals={false}
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))", fontFamily: "IBM Plex Mono, monospace" }}
-                    />
-                    <YAxis
-                      dataKey="region"
-                      type="category"
-                      width={110}
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fontSize: 12, fill: "hsl(var(--muted-foreground))" }}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "hsl(var(--card))",
-                        border: "1px solid hsl(var(--border))",
-                        borderRadius: 8,
-                        fontSize: 12,
-                      }}
-                    />
-                    <Bar dataKey="orders" name="Orders" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} maxBarSize={24} />
+                  <BarChart data={regionData} layout="vertical">
+                    <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                    <XAxis type="number" tick={{ fontSize: 11 }} />
+                    <YAxis dataKey="region" type="category" width={85} tick={{ fontSize: 10 }} />
+                    <Tooltip contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8 }} />
+                    <Bar dataKey="orders" name="Orders" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

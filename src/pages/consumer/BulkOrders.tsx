@@ -477,37 +477,39 @@ const BulkOrders = () => {
 
   const getStatusColor = (status: string, progress: number) => {
     if (progress >= 100 || status === "fulfilled" || status === "delivered") {
-      return "border-primary/30 bg-primary/10 text-primary";
+      return "bg-emerald-600 text-white hover:bg-emerald-700";
     }
     switch (status?.toLowerCase()) {
       case "out_for_delivery":
-        return "border-agri-orange/30 bg-agri-orange/10 text-agri-orange";
+        return "bg-orange-600 text-white hover:bg-orange-700";
       case "packed":
+        return "bg-purple-600 text-white hover:bg-purple-700";
       case "accepted":
       case "in_progress":
+        return "bg-blue-600 text-white hover:bg-blue-700";
       case "open":
-        return "border-agri-blue/30 bg-agri-blue/10 text-agri-blue";
+        return "bg-cyan-600 text-white hover:bg-cyan-700";
       case "pending":
-        return "border-agri-amber/30 bg-agri-amber/10 text-agri-amber";
+        return "bg-amber-600 text-white hover:bg-amber-700";
       case "rejected":
-        return "border-destructive/30 bg-destructive/10 text-destructive";
+        return "bg-rose-600 text-white hover:bg-rose-700";
       default:
-        return "border-border bg-secondary text-secondary-foreground";
+        return "bg-slate-600 text-white";
     }
   };
 
   const getStatusLabel = (status: string, progress: number) => {
     if (progress >= 100) {
-      return language === "te" ? "పూర్తయింది (100%)" : "Fulfilled (100%)";
+      return language === "te" ? "పూర్తయింది (100% Fulfilled) ✅" : "Fully Fulfilled (100%) ✅";
     }
     const s = status?.toLowerCase();
     switch (s) {
-      case "pending": return "Pending approval";
-      case "open": return "Contract open";
-      case "in_progress": return "In progress";
-      case "accepted": return "Accepted";
-      case "packed": return "Packed";
-      case "out_for_delivery": return "Out for delivery";
+      case "pending": return "Pending Approval";
+      case "open": return "Contract Open";
+      case "in_progress": return "Fulfillment in Progress";
+      case "accepted": return "Accepted by Producer";
+      case "packed": return "Packed & Batch Ready";
+      case "out_for_delivery": return "Out for Delivery 🚚";
       case "rejected": return "Rejected";
       default: return status?.replace(/_/g, " ");
     }
@@ -516,12 +518,12 @@ const BulkOrders = () => {
   const getProductionStatusBadge = (status?: string) => {
     const s = (status || "growing").toLowerCase();
     if (s === "harvest_ready" || s === "ready") {
-      return <Badge variant="default">Harvest ready</Badge>;
+      return <Badge className="bg-emerald-600 text-white border-none text-[10px]">Harvest Ready 🎉</Badge>;
     }
     if (s === "completed") {
-      return <Badge variant="secondary">Harvested</Badge>;
+      return <Badge className="bg-blue-600 text-white border-none text-[10px]">Harvested</Badge>;
     }
-    return <Badge variant="outline" className="border-agri-amber/40 text-agri-amber bg-agri-amber/10">Growing</Badge>;
+    return <Badge className="bg-amber-500 text-white border-none text-[10px]">Growing in Field 🌱</Badge>;
   };
 
   if (loading) {
@@ -539,45 +541,48 @@ const BulkOrders = () => {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-            {language === "te" ? "బల్క్ ఆర్డర్లు & రైతు ఉత్పత్తి మార్కెట్" : "Bulk Orders"}
+          <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground flex items-center gap-2">
+            <Package className="w-6 h-6 text-primary flex-shrink-0" />
+            {language === "te" ? "బల్క్ ఆర్డర్లు & రైతు ఉత్పత్తి మార్కెట్" : "Bulk Orders & Farmer Production"}
           </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Browse verified farmer harvest batches and manage bulk procurement contracts.
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+            Discover verified farmer harvest batches, view real-time availability, and secure direct bulk contracts.
           </p>
         </div>
-        <Button onClick={() => setShowForm(true)} size="sm" variant="outline" className="w-full sm:w-auto gap-1.5">
-          <Plus className="w-4 h-4" strokeWidth={1.5} /> Custom demand request
-        </Button>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <Button onClick={() => setShowForm(true)} size="sm" variant="outline" className="w-full sm:w-auto gap-2 shadow-sm touch-target">
+            <Plus className="w-4 h-4" /> Custom Demand Request
+          </Button>
+        </div>
       </div>
 
       {/* Navigation Tabs */}
       <div className="flex border-b border-border gap-2 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0">
         <button
           onClick={() => setActiveTab("listings")}
-          className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-medium border-b-2 transition-colors duration-150 flex items-center gap-1.5 sm:gap-2 whitespace-nowrap ${
+          className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap ${
             activeTab === "listings"
               ? "border-primary text-primary"
               : "border-transparent text-muted-foreground hover:text-foreground"
           }`}
         >
-          <Sprout className="w-4 h-4 flex-shrink-0" strokeWidth={1.5} /> Farmer production listings
-          <Badge variant="secondary" className="text-xs px-1.5 py-0 tabular-nums">
+          <Sprout className="w-4 h-4 flex-shrink-0" /> Farmer Production Listings
+          <Badge variant="secondary" className="text-xs px-1.5 py-0">
             {farmerListings.length}
           </Badge>
         </button>
         <button
           onClick={() => setActiveTab("contracts")}
-          className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-medium border-b-2 transition-colors duration-150 flex items-center gap-1.5 sm:gap-2 whitespace-nowrap ${
+          className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap ${
             activeTab === "contracts"
               ? "border-primary text-primary"
               : "border-transparent text-muted-foreground hover:text-foreground"
           }`}
         >
-          <ShoppingCart className="w-4 h-4 flex-shrink-0" strokeWidth={1.5} /> My bulk contracts
-          <Badge variant="secondary" className="text-xs px-1.5 py-0 tabular-nums">
+          <ShoppingCart className="w-4 h-4 flex-shrink-0" /> My Bulk Contracts
+          <Badge variant="secondary" className="text-xs px-1.5 py-0">
             {orders.length}
           </Badge>
         </button>
@@ -615,10 +620,10 @@ const BulkOrders = () => {
                 const priceVal = listing.price || listing.expected_price || 45;
 
                 return (
-                  <Card key={listing.id} className="overflow-hidden border-border hover:border-primary/40 transition-colors duration-150">
+                  <Card key={listing.id} className="overflow-hidden border-border hover:border-primary/40 transition-all shadow-sm">
                     <CardHeader className="pb-2 flex-row justify-between items-start space-y-0">
                       <div>
-                        <CardTitle className="text-base font-medium text-foreground flex items-center gap-1.5">
+                        <CardTitle className="text-base font-bold text-foreground flex items-center gap-1.5">
                           {cropTitle}
                         </CardTitle>
                         <p className="text-xs text-muted-foreground mt-0.5">
@@ -650,18 +655,18 @@ const BulkOrders = () => {
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 text-center text-xs">
-                        <div className="p-2.5 bg-background rounded-lg border border-primary/25">
-                          <p className="text-xs text-muted-foreground">Available quantity</p>
-                          <p className="font-medium tabular-nums text-sm text-primary mt-0.5">{available.toLocaleString("en-IN")} {unitStr}</p>
+                        <div className="p-2 bg-primary/5 rounded border border-primary/10">
+                          <p className="text-[10px] text-muted-foreground uppercase font-semibold">Available Quantity</p>
+                          <p className="font-bold text-sm text-primary">{available.toLocaleString()} {unitStr}</p>
                         </div>
-                        <div className="p-2.5 bg-background rounded-lg border border-border">
-                          <p className="text-xs text-muted-foreground">Expected price</p>
-                          <p className="meta-mono font-medium text-sm text-foreground mt-0.5">₹{priceVal}/{unitStr}</p>
+                        <div className="p-2 bg-muted/40 rounded border border-border/60">
+                          <p className="text-[10px] text-muted-foreground uppercase font-semibold">Expected Price</p>
+                          <p className="font-bold text-sm text-foreground">₹{priceVal} / {unitStr}</p>
                         </div>
                       </div>
 
                       <Button
-                        className="w-full text-xs h-8 gap-1.5"
+                        className="w-full text-xs h-8 gap-1.5 shadow-sm"
                         onClick={() => {
                           setSelectedFarmerListing(listing);
                           setOrderQuantity(String(Math.min(100, available)));
@@ -713,7 +718,7 @@ const BulkOrders = () => {
                           <MapPin className="w-3 h-3 text-primary" /> {order.region}
                         </div>
                       </div>
-                      <Badge className={`${getStatusColor(order.status, order.progress_percentage)} font-medium`}>
+                      <Badge className={`${getStatusColor(order.status, order.progress_percentage)} font-medium shadow-sm transition-all`}>
                         {getStatusLabel(order.status, order.progress_percentage)}
                       </Badge>
                     </div>
@@ -721,21 +726,21 @@ const BulkOrders = () => {
                   <CardContent className="space-y-4">
                     <div className="grid grid-cols-3 gap-2 p-3 bg-muted/40 rounded-xl border border-border/50 text-center">
                       <div>
-                        <p className="text-xs text-muted-foreground">Total ordered</p>
-                        <p className="font-medium text-sm tabular-nums text-foreground mt-0.5">
-                          {order.quantity_required.toLocaleString("en-IN")} {order.unit}
+                        <p className="text-[10px] uppercase text-muted-foreground font-semibold">Total Ordered</p>
+                        <p className="font-bold text-sm text-foreground">
+                          {order.quantity_required.toLocaleString()} {order.unit}
                         </p>
                       </div>
                       <div>
-                        <p className="text-xs text-muted-foreground">Fulfilled</p>
-                        <p className="font-medium text-sm tabular-nums text-primary mt-0.5">
-                          {order.fulfilled_quantity.toLocaleString("en-IN")} {order.unit}
+                        <p className="text-[10px] uppercase text-muted-foreground font-semibold">Fulfilled</p>
+                        <p className="font-bold text-sm text-primary">
+                          {order.fulfilled_quantity.toLocaleString()} {order.unit}
                         </p>
                       </div>
                       <div>
-                        <p className="text-xs text-muted-foreground">Remaining</p>
-                        <p className="font-medium text-sm tabular-nums text-foreground mt-0.5">
-                          {order.remaining_quantity.toLocaleString("en-IN")} {order.unit}
+                        <p className="text-[10px] uppercase text-muted-foreground font-semibold">Remaining</p>
+                        <p className="font-bold text-sm text-amber-600 dark:text-amber-400">
+                          {order.remaining_quantity.toLocaleString()} {order.unit}
                         </p>
                       </div>
                     </div>

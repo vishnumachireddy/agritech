@@ -1,13 +1,15 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { CheckCircle, XCircle, Truck, Box, MapPin, Navigation } from "lucide-react";
+import { Package, User, Wheat, IndianRupee, CheckCircle, XCircle, Truck, Box, MapPin, Navigation } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { API_BASE } from "@/config";
+
+const STATUS_FLOW = ["pending", "accepted", "packed", "out_for_delivery", "delivered"];
 
 interface OrderRow {
   id: string;
@@ -37,7 +39,7 @@ const FarmerOrders = () => {
       const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
       const headers = {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
       };
 
       const res = await fetch(`${API_BASE}/orders?farmer_id=${user.id}`, { headers });
@@ -88,6 +90,7 @@ const FarmerOrders = () => {
 
   useEffect(() => {
     fetchOrders();
+
     const channel = supabase
       .channel("farmer-orders")
       .on(
@@ -103,14 +106,17 @@ const FarmerOrders = () => {
     };
   }, [user]);
 
+  // Visibility change: pause/resume GPS
   useEffect(() => {
     const handleVisibility = () => {
       if (document.hidden && activeTrackingOrderRef.current) {
+        // Pause - keep ref but stop watch
         if (watchIdRef.current !== null) {
           navigator.geolocation.clearWatch(watchIdRef.current);
           watchIdRef.current = null;
         }
       } else if (!document.hidden && activeTrackingOrderRef.current) {
+        // Resume
         startGpsWatch(activeTrackingOrderRef.current);
       }
     };
@@ -129,6 +135,7 @@ const FarmerOrders = () => {
         const lng = pos.coords.longitude;
         const now = Date.now();
 
+        // Calculate speed (m/s)
         let speed = pos.coords.speed || 0;
         if (!speed && lastPosRef.current) {
           const dt = (now - lastPosRef.current.time) / 1000;
@@ -136,11 +143,7 @@ const FarmerOrders = () => {
             const R = 6371000;
             const dLat = ((lat - lastPosRef.current.lat) * Math.PI) / 180;
             const dLng = ((lng - lastPosRef.current.lng) * Math.PI) / 180;
-            const a =
-              Math.sin(dLat / 2) ** 2 +
-              Math.cos((lastPosRef.current.lat * Math.PI) / 180) *
-                Math.cos((lat * Math.PI) / 180) *
-                Math.sin(dLng / 2) ** 2;
+            const a = Math.sin(dLat / 2) ** 2 + Math.cos((lastPosRef.current.lat * Math.PI) / 180) * Math.cos((lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
             const dist = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
             speed = dist / dt;
           }
@@ -174,21 +177,24 @@ const FarmerOrders = () => {
     }
 
     if (activeTrackingOrderRef.current === orderId) {
-      toast.info("Tracking is already active for this order");
+      toast.info("Tracking already active for this order");
       return;
     }
 
     activeTrackingOrderRef.current = orderId;
+
+    // Upsert tracking entry
     try {
-      await supabase.from("delivery_tracking").upsert(
-        { order_id: orderId, current_latitude: 0, current_longitude: 0 },
-        { onConflict: "order_id" }
-      );
+      await supabase.from("delivery_tracking").upsert({
+        order_id: orderId,
+        current_latitude: 0,
+        current_longitude: 0,
+      }, { onConflict: "order_id" });
     } catch (err) {
       console.warn("Delivery tracking upsert notice:", err);
     }
 
-    toast.success("GPS tracking started");
+    toast.success("📍 GPS tracking started! Sending live location.");
     startGpsWatch(orderId);
   };
 
@@ -206,7 +212,11 @@ const FarmerOrders = () => {
 
   const updateStatus = async (orderId: string, newStatus: string) => {
     setUpdatingAction({ orderId, action: newStatus });
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o)));
+
+    // Optimistically update local state immediately for instant feedback
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
+    );
 
     try {
       const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
@@ -214,9 +224,9 @@ const FarmerOrders = () => {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ status: newStatus }),
+        body: JSON.stringify({ status: newStatus })
       });
 
       if (!res.ok) {
@@ -227,16 +237,25 @@ const FarmerOrders = () => {
       const updatedRecords = await res.json();
       if (Array.isArray(updatedRecords) && updatedRecords.length > 0) {
         const updated = updatedRecords[0];
-        setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: updated.status } : o)));
+        setOrders((prev) =>
+          prev.map((o) => (o.id === orderId ? { ...o, status: updated.status } : o))
+        );
       }
 
       toast.success(`Order status updated to ${newStatus.replace(/_/g, " ")}`);
-      if (newStatus === "out_for_delivery") startDeliveryTracking(orderId);
-      if (newStatus === "delivered") stopDeliveryTracking();
+
+      if (newStatus === "out_for_delivery") {
+        startDeliveryTracking(orderId);
+      }
+
+      if (newStatus === "delivered") {
+        stopDeliveryTracking();
+      }
+
       await fetchOrders();
     } catch (err: any) {
       console.error("Order status update failed:", err);
-      toast.error(err.message || "Failed to update order status");
+      toast.error(err.message || "Failed to update order status. Refreshing orders.");
       await fetchOrders();
     } finally {
       setUpdatingAction(null);
@@ -245,14 +264,13 @@ const FarmerOrders = () => {
 
   const getStatusBadgeVariant = (status: string) => {
     switch (status) {
-      case "pending":
-        return "outline" as const;
-      case "delivered":
-        return "default" as const;
-      case "rejected":
-        return "destructive" as const;
-      default:
-        return "secondary" as const;
+      case "pending": return "secondary" as const;
+      case "accepted": return "default" as const;
+      case "packed": return "outline" as const;
+      case "out_for_delivery": return "default" as const;
+      case "delivered": return "default" as const;
+      case "rejected": return "destructive" as const;
+      default: return "secondary" as const;
     }
   };
 
@@ -268,44 +286,65 @@ const FarmerOrders = () => {
       case "pending":
         return (
           <div className="flex gap-2 w-full sm:w-auto">
-            <Button size="sm" className="flex-1 sm:flex-initial h-9" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "accepted")}>
-              {isAccepting ? <AgriLoaderIcon variant="delivery" size="xs" /> : <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
-              Accept
+            <Button
+              size="sm"
+              className="flex-1 sm:flex-initial h-9 touch-target"
+              disabled={isThisOrderUpdating}
+              onClick={() => updateStatus(order.id, "accepted")}
+            >
+              {isAccepting ? <AgriLoaderIcon variant="delivery" size="xs" className="mr-1" /> : <CheckCircle className="w-4 h-4 mr-1" />} Accept
             </Button>
-            <Button size="sm" variant="outline" className="flex-1 sm:flex-initial h-9 text-destructive hover:text-destructive" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "rejected")}>
-              {isRejecting ? <AgriLoaderIcon variant="delivery" size="xs" /> : <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
-              Reject
+            <Button
+              size="sm"
+              variant="destructive"
+              className="flex-1 sm:flex-initial h-9 touch-target"
+              disabled={isThisOrderUpdating}
+              onClick={() => updateStatus(order.id, "rejected")}
+            >
+              {isRejecting ? <AgriLoaderIcon variant="delivery" size="xs" className="mr-1" /> : <XCircle className="w-4 h-4 mr-1" />} Reject
             </Button>
           </div>
         );
       case "accepted":
         return (
-          <Button size="sm" className="w-full sm:w-auto h-9" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "packed")}>
-            {isPacking ? <AgriLoaderIcon variant="delivery" size="xs" /> : <Box className="w-3.5 h-3.5" strokeWidth={1.5} />}
-            Mark packed
+          <Button
+            size="sm"
+            className="w-full sm:w-auto h-9 touch-target"
+            disabled={isThisOrderUpdating}
+            onClick={() => updateStatus(order.id, "packed")}
+          >
+            {isPacking ? <AgriLoaderIcon variant="delivery" size="xs" className="mr-1" /> : <Box className="w-4 h-4 mr-1" />} Mark as Packed
           </Button>
         );
       case "packed":
         return (
-          <Button size="sm" className="w-full sm:w-auto h-9" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "out_for_delivery")}>
-            {isStartingDelivery ? <AgriLoaderIcon variant="delivery" size="xs" /> : <Truck className="w-3.5 h-3.5" strokeWidth={1.5} />}
-            Start delivery
+          <Button
+            size="sm"
+            className="w-full sm:w-auto h-9 touch-target"
+            disabled={isThisOrderUpdating}
+            onClick={() => updateStatus(order.id, "out_for_delivery")}
+          >
+            {isStartingDelivery ? <AgriLoaderIcon variant="delivery" size="xs" className="mr-1" /> : <Truck className="w-4 h-4 mr-1" />} Start Delivery
           </Button>
         );
       case "out_for_delivery":
         return (
           <div className="flex gap-2 flex-wrap w-full sm:w-auto">
-            <Button size="sm" className="flex-1 sm:flex-initial h-9" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "delivered")}>
-              {isDelivering ? <AgriLoaderIcon variant="delivery" size="xs" /> : <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
-              Mark delivered
+            <Button
+              size="sm"
+              className="flex-1 sm:flex-initial h-9 touch-target"
+              disabled={isThisOrderUpdating}
+              onClick={() => updateStatus(order.id, "delivered")}
+            >
+              {isDelivering ? <AgriLoaderIcon variant="delivery" size="xs" className="mr-1" /> : <CheckCircle className="w-4 h-4 mr-1" />} Mark Delivered
             </Button>
             {activeTrackingOrderRef.current === order.id ? (
-              <Button size="sm" variant="outline" className="flex-1 sm:flex-initial h-9" onClick={stopDeliveryTracking}>
-                <Navigation className="w-3.5 h-3.5 text-destructive" strokeWidth={1.5} /> Stop GPS
+              <Button size="sm" variant="outline" className="gap-1 flex-1 sm:flex-initial h-9 touch-target" onClick={stopDeliveryTracking}>
+                <Navigation className="w-3.5 h-3.5 text-destructive" /> Stop GPS
               </Button>
             ) : (
-              <Button size="sm" variant="outline" className="flex-1 sm:flex-initial h-9" onClick={() => startDeliveryTracking(order.id)}>
-                <MapPin className="w-3.5 h-3.5 text-primary" strokeWidth={1.5} /> Resume GPS
+              <Button size="sm" variant="outline" className="gap-1 flex-1 sm:flex-initial h-9 touch-target" onClick={() => startDeliveryTracking(order.id)}>
+                <MapPin className="w-3.5 h-3.5 text-primary animate-pulse" /> Resume GPS
               </Button>
             )}
           </div>
@@ -319,76 +358,71 @@ const FarmerOrders = () => {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-            Orders
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Review incoming buyer orders and update fulfillment status.
-          </p>
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground">Order Management</h1>
+          <p className="text-muted-foreground text-xs sm:text-sm">Manage incoming orders from consumers</p>
         </div>
         {pendingCount > 0 && (
-          <Badge variant="outline" className="border-agri-amber/40 text-agri-amber bg-agri-amber/10 self-start sm:self-auto">
-            {pendingCount} pending review
+          <Badge variant="destructive" className="self-start sm:self-auto text-xs sm:text-sm px-3 py-1">
+            {pendingCount} New Order{pendingCount > 1 ? "s" : ""}
           </Badge>
         )}
       </div>
 
       {loading ? (
         <div className="py-12 flex justify-center">
-          <AgriLoader variant="delivery" size="lg" layout="stack" label="Updating delivery status..." />
+          <AgriLoader variant="delivery" size="lg" layout="stack" label="Loading orders..." />
         </div>
       ) : orders.length === 0 ? (
         <Card>
-          <CardContent className="py-12 text-center text-muted-foreground text-sm">
-            No orders yet. Incoming consumer orders will appear here.
+          <CardContent className="py-8 text-center text-muted-foreground text-sm">
+            No orders yet. Your orders will appear here when consumers place them.
           </CardContent>
         </Card>
       ) : (
         <div className="space-y-3">
           {orders.map((order) => (
-            <Card key={order.id} className={order.status === "pending" ? "border-agri-amber/40" : ""}>
-              <CardContent className="p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="meta-mono text-xs text-muted-foreground">#{order.id.slice(0, 8)}</span>
-                    <span className="text-sm font-medium text-foreground truncate">{order.crop_name}</span>
-                  </div>
+            <Card key={order.id} className={order.status === "pending" ? "border-primary/50 shadow-sm" : ""}>
+              <CardContent className="py-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium">Order #{order.id.slice(0, 8)}</p>
                   <div className="flex items-center gap-2">
                     {activeTrackingOrderRef.current === order.id && (
-                      <span className="inline-flex items-center gap-1.5 text-xs text-primary font-medium">
-                        <span className="w-1.5 h-1.5 rounded-full bg-primary" /> GPS active
+                      <span className="flex items-center gap-1 text-xs text-primary">
+                        <span className="relative flex h-2 w-2">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
+                        </span>
+                        GPS Active
                       </span>
                     )}
-                    <Badge variant={getStatusBadgeVariant(order.status)} className="capitalize">
+                    <Badge variant={getStatusBadgeVariant(order.status)}>
                       {order.status.replace(/_/g, " ")}
                     </Badge>
                   </div>
                 </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-background border border-border rounded-lg p-3">
-                  <div>
-                    <p className="text-muted-foreground">Buyer</p>
-                    <p className="font-medium text-foreground truncate mt-0.5">{order.consumer_name}</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs sm:text-sm">
+                  <div className="flex items-center gap-1">
+                    <User className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+                    <span className="truncate">{order.consumer_name}</span>
                   </div>
-                  <div>
-                    <p className="text-muted-foreground">Quantity</p>
-                    <p className="font-medium text-foreground tabular-nums mt-0.5">{order.quantity} kg</p>
+                  <div className="flex items-center gap-1">
+                    <Wheat className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+                    <span className="truncate">{order.crop_name}</span>
                   </div>
-                  <div>
-                    <p className="text-muted-foreground">Rate</p>
-                    <p className="font-medium text-foreground tabular-nums mt-0.5">₹{order.price_per_kg}/kg</p>
+                  <div className="flex items-center gap-1">
+                    <Package className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+                    <span>{order.quantity} kg</span>
                   </div>
-                  <div>
-                    <p className="text-muted-foreground">Total</p>
-                    <p className="font-medium text-foreground tabular-nums mt-0.5">₹{Number(order.total_price).toLocaleString("en-IN")}</p>
+                  <div className="flex items-center gap-1">
+                    <IndianRupee className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+                    <span className="font-semibold">₹{order.total_price}</span>
                   </div>
                 </div>
-
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                  <span className="meta-mono text-xs text-muted-foreground">
-                    {new Date(order.created_at).toLocaleDateString("en-IN")}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-border/40">
+                  <span className="text-xs text-muted-foreground">
+                    {new Date(order.created_at).toLocaleDateString()}
                   </span>
                   {renderActions(order)}
                 </div>

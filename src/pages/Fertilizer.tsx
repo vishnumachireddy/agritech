@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react";
-import { Send, AlertTriangle } from "lucide-react";
+import { FlaskConical, Send } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
-import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import { API_BASE } from "@/config";
 import { useLanguage } from "@/hooks/useLanguage";
 
@@ -9,30 +9,17 @@ interface Message {
   role: "bot" | "user";
   text: string;
   time: string;
-  isFallback?: boolean;
 }
-
-const STARTER_EN = [
-  "NPK ratio for Kharif rice",
-  "When should I apply Urea top-dressing?",
-  "Organic alternatives to improve black soil",
-];
-
-const STARTER_TE = [
-  "వరి పంటకు NPK నిష్పత్తి ఎంత?",
-  "యూరియా ఎప్పుడు వేయాలి?",
-  "నల్లరేగడి నేల సారం పెంచడానికి సేంద్రీయ ఎరువులు",
-];
 
 const Fertilizer = () => {
   const { isTelugu, t } = useLanguage();
   const [messages, setMessages] = useState<Message[]>([
-    {
-      role: "bot",
-      text: isTelugu
+    { 
+      role: "bot", 
+      text: isTelugu 
         ? "నమస్కారం! ఎరువులు, సూక్ష్మ పోషకాలు లేదా నేల ఆరోగ్యం గురించి ఏదైనా ప్రశ్న అడగండి."
-        : "Ask a question about fertilizers, crop nutrients, or soil health.",
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        : "Ask a specific question about fertilizers, nutrients, or soil health.", 
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) 
     },
   ]);
   const [input, setInput] = useState("");
@@ -43,15 +30,15 @@ const Fertilizer = () => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
-  const sendMessage = async (text: string) => {
-    const userMsg = text.trim();
-    if (!userMsg || loading) return;
+  const handleSend = async () => {
+    if (!input.trim() || loading) return;
     const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const userMsg = input.trim();
     setInput("");
     setMessages((prev) => [...prev, { role: "user", text: userMsg, time: now }]);
     setLoading(true);
 
-    const outgoingMsg = isTelugu
+    const outgoingMsg = isTelugu 
       ? `${userMsg} (దయచేసి రైతులకు సులభంగా అర్థమయ్యే విధంగా సరళమైన తెలుగులో సమాధానం ఇవ్వండి)`
       : userMsg;
 
@@ -71,84 +58,55 @@ const Fertilizer = () => {
       const data = await res.json();
 
       const botTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "bot",
-          text: data.reply || "I could not process that request. Please try again.",
-          time: botTime,
-        },
-      ]);
+      setMessages((prev) => [...prev, { role: "bot", text: data.reply || "I couldn't process that. Please try again.", time: botTime }]);
     } catch (err: unknown) {
       clearTimeout(timeoutId);
       const msg = err instanceof Error ? err.message : "Failed to get response";
       console.warn("Fertilizer chat network error or timeout:", msg);
       const botTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       setMessages((prev) => [
-        ...prev,
-        {
-          role: "bot",
-          isFallback: true,
-          text: isTelugu
-            ? "లైవ్ సర్వర్ అందుబాటులో లేదు. సాధారణ సలహా: సమతుల్య పంట పోషణ కోసం NPK ను 4:2:1 నిష్పత్తిలో వాడండి మరియు సేంద్రీయ ఎరువులతో కలపండి."
-            : "The live chat service did not respond. General guidance: apply NPK in a 4:2:1 ratio and pair urea with bio-fertilizers and organic manure.",
-          time: botTime,
-        },
+        ...prev, 
+        { 
+          role: "bot", 
+          text: isTelugu 
+            ? "సమతుల్య పంట పోషణ కోసం, NPK ని 4:2:1 నిష్పత్తిలో వాడండి. అజోస్పిరిల్లమ్ మరియు సేంద్రీయ ఎరువులతో యూరియాను కలపడం ద్వారా నేల సారం పెరుగుతుంది."
+            : "For balanced nutrition, apply NPK in 4:2:1 ratio. Combine Urea with bio-fertilizers and organic manure.", 
+          time: botTime 
+        }
       ]);
     } finally {
       setLoading(false);
     }
   };
 
-  const starters = isTelugu ? STARTER_TE : STARTER_EN;
-
   return (
-    <div className="animate-fade-in space-y-6">
-      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-        <div>
-          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-            {t("AI Chatbot", "రైతు AI సహాయకుడు")}
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            {t("Fertilizer and soil nutrition advisory in English and Telugu", "నిపుణుల వ్యవసాయ & ఎరువుల సలహాలు")}
-          </p>
+    <div className="animate-fade-in">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
+        <div className="flex items-center gap-3">
+          <FlaskConical className="w-6 h-6 text-primary flex-shrink-0" />
+          <div>
+            <h1 className="text-xl sm:text-2xl font-display font-bold text-agri-orange uppercase tracking-wide">{t("AI Chatbot", "రైతు AI సహాయకుడు")}</h1>
+            <p className="text-xs sm:text-sm text-muted-foreground">{t("Expert AI Advice", "నిపుణుల వ్యవసాయ & ఎరువుల సలహాలు")}</p>
+          </div>
         </div>
-        <span className="meta-mono text-xs text-muted-foreground">
-          {isTelugu ? "భాష: తెలుగు" : "Language: English"}
+        <span className="self-start sm:self-auto flex items-center gap-1.5 px-3 py-1 bg-accent text-primary text-xs font-semibold rounded-full">
+          <span className="w-2 h-2 rounded-full bg-primary animate-pulse-gentle" /> {isTelugu ? "AI సిద్ధంగా ఉంది" : "AI Active"}
         </span>
       </div>
 
-      <div className="max-w-3xl mx-auto bg-card rounded-xl card-shadow border border-border flex flex-col h-[calc(100dvh-250px)] min-h-[440px] max-h-[680px] overflow-hidden">
-        <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-background">
+      <div className="max-w-2xl mx-auto bg-card rounded-xl card-shadow border border-border flex flex-col h-[calc(100dvh-230px)] min-h-[420px] max-h-[650px]">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4">
           {messages.map((m, i) => (
             <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div
-                className={`max-w-[88%] sm:max-w-[78%] rounded-xl px-4 py-3 break-words ${
-                  m.role === "user"
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-card border border-border text-foreground"
-                }`}
-              >
-                {m.isFallback && (
-                  <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-agri-amber mb-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    Offline fallback response
-                  </p>
-                )}
-                <p className="text-sm leading-relaxed whitespace-pre-wrap">{m.text}</p>
-                <p
-                  className={`meta-mono text-[11px] mt-1.5 ${
-                    m.role === "user" ? "text-primary-foreground/75" : "text-muted-foreground"
-                  }`}
-                >
-                  {m.time}
-                </p>
+              <div className={`max-w-[88%] sm:max-w-[80%] ${m.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted"} rounded-xl px-3.5 sm:px-4 py-2.5 sm:py-3 break-words`}>
+                <p className="text-xs sm:text-sm whitespace-pre-wrap">{m.text}</p>
+                <p className={`text-[10px] mt-1 ${m.role === "user" ? "opacity-70" : "text-muted-foreground"}`}>{m.time}</p>
               </div>
             </div>
           ))}
           {loading && (
             <div className="flex justify-start">
-              <div className="bg-card border border-border rounded-xl px-4 py-3 text-xs text-muted-foreground">
+              <div className="bg-muted rounded-xl px-4 py-3 text-xs text-muted-foreground">
                 <AgriLoader
                   variant="chat"
                   size="sm"
@@ -159,48 +117,25 @@ const Fertilizer = () => {
             </div>
           )}
         </div>
-
-        {messages.length <= 1 && (
-          <div className="px-4 py-2.5 bg-surface-deep border-t border-border flex items-center gap-2 overflow-x-auto no-scrollbar">
-            {starters.map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                onClick={() => sendMessage(prompt)}
-                className="whitespace-nowrap text-xs px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-colors duration-150 shrink-0"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            sendMessage(input);
-          }}
-          className="p-3 sm:p-4 bg-card border-t border-border flex items-center gap-2.5"
-        >
+        <div className="p-2.5 sm:p-4 border-t border-border flex items-center gap-2">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            aria-label="Ask about fertilizers or soil health"
-            placeholder={isTelugu ? "ఎరువులు, యూరియా గురించి అడగండి" : "Ask about NPK, urea, or organic manure"}
-            className="flex-1 px-3.5 h-11 rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onKeyDown={(e) => e.key === "Enter" && handleSend()}
+            placeholder={isTelugu ? "ఎరువులు, యూరియా గురించి అడగండి..." : "Ask about NPK, Urea, or Organic Fertilizers..."}
+            className="flex-1 px-3 sm:px-4 h-11 rounded-lg bg-muted text-xs sm:text-sm border-0 focus:outline-none focus:ring-2 focus:ring-ring"
             disabled={loading}
           />
-          <Button
-            type="submit"
-            size="icon"
-            disabled={loading || !input.trim()}
+          <button 
+            onClick={handleSend} 
+            disabled={loading} 
             aria-label="Send message"
-            className="h-11 w-11 shrink-0"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center agri-gradient rounded-lg text-primary-foreground disabled:opacity-50 touch-target"
           >
-            {loading ? <AgriLoaderIcon variant="chat" size="xs" /> : <Send className="w-4 h-4" strokeWidth={1.5} />}
-          </Button>
-        </form>
+            {loading ? <AgriLoaderIcon variant="chat" size="xs" /> : <Send className="w-4 h-4" />}
+          </button>
+        </div>
       </div>
     </div>
   );

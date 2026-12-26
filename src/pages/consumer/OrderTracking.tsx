@@ -1,21 +1,21 @@
 import { useEffect, useState } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { AgriLoader } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CheckCircle, Circle, Package, Truck, Box, ShoppingCart, MapPin, Phone, MessageCircle, ArrowLeft, Clock } from "lucide-react";
+import { CheckCircle, Circle, Package, Truck, Box, ShoppingCart, MapPin, Phone, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import LiveTrackingMap from "@/components/LiveTrackingMap";
 import { API_BASE } from "@/config";
 
 const STEPS = [
-  { key: "pending", label: "Placed", icon: ShoppingCart },
+  { key: "pending", label: "Order Placed", icon: ShoppingCart },
   { key: "accepted", label: "Accepted", icon: CheckCircle },
   { key: "packed", label: "Packed", icon: Box },
-  { key: "out_for_delivery", label: "In transit", icon: Truck },
+  { key: "out_for_delivery", label: "Out for Delivery", icon: Truck },
   { key: "delivered", label: "Delivered", icon: Package },
 ];
 
@@ -40,6 +40,7 @@ const OrderTracking = () => {
   const [tracking, setTracking] = useState<{ current_latitude: number; current_longitude: number } | null>(null);
   const [consumerLocation, setConsumerLocation] = useState<{ lat: number; lng: number } | null>(null);
 
+  // Get consumer location
   useEffect(() => {
     if (!user) return;
     const saveConsumerLocation = async () => {
@@ -58,10 +59,7 @@ const OrderTracking = () => {
         navigator.geolocation.getCurrentPosition(
           async (pos) => {
             setConsumerLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-            await supabase
-              .from("profiles")
-              .update({ latitude: pos.coords.latitude, longitude: pos.coords.longitude } as any)
-              .eq("id", user.id);
+            await supabase.from("profiles").update({ latitude: pos.coords.latitude, longitude: pos.coords.longitude } as any).eq("id", user.id);
           },
           () => {
             setConsumerLocation({ lat: 28.6139, lng: 77.209 });
@@ -84,10 +82,7 @@ const OrderTracking = () => {
       .eq("consumer_id", user.id)
       .single();
 
-    if (!data) {
-      setLoading(false);
-      return;
-    }
+    if (!data) { setLoading(false); return; }
 
     const { data: profile } = await supabase
       .from("profiles")
@@ -125,10 +120,10 @@ const OrderTracking = () => {
       const res = await fetch(`${API_BASE}/orders?id=${order.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
+        body: JSON.stringify({ status: newStatus })
       });
       if (!res.ok) throw new Error("Failed to update status");
-      toast.success(`Order status updated to ${newStatus.replace(/_/g, " ")}`);
+      toast.success(`Order status advanced to ${newStatus.replace(/_/g, " ")}!`);
       await fetchOrder();
     } catch (e: any) {
       toast.error(e.message || "Failed to update order status");
@@ -138,12 +133,16 @@ const OrderTracking = () => {
   useEffect(() => {
     fetchOrder();
 
+    // 1. Unified realtime event listener
     const handleDbChange = (event: any) => {
       const table = event?.detail?.table;
-      if (table === "orders" || table === "delivery_tracking") fetchOrder();
+      if (table === "orders" || table === "delivery_tracking") {
+        fetchOrder();
+      }
     };
     window.addEventListener("supabase_db_change", handleDbChange);
 
+    // 2. Supabase channel subscriptions
     const orderChannel = supabase
       .channel(`order-${orderId}`)
       .on(
@@ -151,8 +150,8 @@ const OrderTracking = () => {
         { event: "UPDATE", schema: "public", table: "orders", filter: `id=eq.${orderId}` },
         (payload: any) => {
           const newStatus = payload.new?.status;
-          if (newStatus === "out_for_delivery") toast.info("Your order is out for delivery");
-          else if (newStatus === "delivered") toast.success("Your order has been delivered");
+          if (newStatus === "out_for_delivery") toast.info("🚚 Your order is out for delivery!");
+          else if (newStatus === "delivered") toast.success("✅ Your order has been delivered!");
           fetchOrder();
         }
       )
@@ -174,6 +173,7 @@ const OrderTracking = () => {
       )
       .subscribe();
 
+    // 3. Polling fallback every 4 seconds while order is in flight
     const interval = setInterval(() => {
       fetchOrder();
     }, 4000);
@@ -189,100 +189,75 @@ const OrderTracking = () => {
   if (loading) {
     return (
       <div className="py-12 flex justify-center">
-        <AgriLoader variant="delivery" size="lg" layout="stack" label="Updating delivery status..." />
+        <AgriLoader variant="delivery" size="lg" layout="stack" label="Loading order..." />
       </div>
     );
   }
-  if (!order) return <p className="text-destructive text-sm py-12 text-center">Order not found.</p>;
+  if (!order) return <p className="text-destructive p-6">Order not found.</p>;
 
   const currentStepIdx = order.status === "rejected" ? -1 : STEPS.findIndex((s) => s.key === order.status);
 
   return (
-    <div className="space-y-6 animate-fade-in max-w-3xl mx-auto">
-      <div className="pb-5 border-b border-border flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <Link to="/consumer/orders" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-2">
-            <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} /> All orders
-          </Link>
-          <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground leading-tight">
-            Order #{order.id.slice(0, 8)}
-          </h1>
-        </div>
-        <Badge variant={order.status === "rejected" ? "destructive" : order.status === "delivered" ? "default" : "secondary"} className="capitalize self-start sm:self-auto">
-          {order.status.replace(/_/g, " ")}
-        </Badge>
-      </div>
+    <div className="space-y-6 animate-fade-in max-w-2xl mx-auto">
+      <h1 className="text-2xl font-bold text-foreground">Order Tracking</h1>
 
       {/* Order Summary */}
       <Card>
-        <CardHeader className="border-b border-border pb-4">
-          <CardTitle>Order summary</CardTitle>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-lg">Order #{order.id.slice(0, 8)}</CardTitle>
+            <Badge variant={order.status === "rejected" ? "destructive" : "default"}>
+              {order.status.replace(/_/g, " ")}
+            </Badge>
+          </div>
         </CardHeader>
-        <CardContent className="pt-5 grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
-          <div>
-            <p className="text-xs text-muted-foreground">Crop</p>
-            <p className="font-medium text-foreground mt-0.5">{order.crop_name}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Farmer</p>
-            <p className="font-medium text-foreground mt-0.5">{order.farmer_name}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Placed</p>
-            <p className="meta-mono text-xs text-foreground mt-1">{new Date(order.created_at).toLocaleDateString("en-IN")}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Quantity</p>
-            <p className="tabular-nums text-foreground mt-0.5">{order.quantity} kg</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Rate</p>
-            <p className="meta-mono text-foreground mt-0.5">₹{order.price_per_kg}/kg</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Total</p>
-            <p className="font-medium tabular-nums text-foreground mt-0.5">₹{Number(order.total_price).toLocaleString("en-IN")}</p>
-          </div>
+        <CardContent className="space-y-2 text-sm">
+          <div className="flex justify-between"><span className="text-muted-foreground">Crop</span><span>{order.crop_name}</span></div>
+          <div className="flex justify-between"><span className="text-muted-foreground">Farmer</span><span>{order.farmer_name}</span></div>
+          <div className="flex justify-between"><span className="text-muted-foreground">Quantity</span><span>{order.quantity} kg</span></div>
+          <div className="flex justify-between"><span className="text-muted-foreground">Price/kg</span><span>₹{order.price_per_kg}</span></div>
+          <div className="flex justify-between font-semibold"><span>Total</span><span>₹{order.total_price}</span></div>
+          <div className="flex justify-between"><span className="text-muted-foreground">Placed</span><span>{new Date(order.created_at).toLocaleString()}</span></div>
         </CardContent>
       </Card>
 
+      {/* Contact Farmer */}
       {order.status !== "delivered" && order.status !== "rejected" && order.farmer_phone && (
-        <div className="flex gap-2.5">
-          <Button variant="outline" size="sm" className="flex-1 h-10" onClick={() => window.open(`tel:${order.farmer_phone}`)}>
-            <Phone className="w-4 h-4" strokeWidth={1.5} /> Call farmer
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={() => window.open(`tel:${order.farmer_phone}`)}>
+            <Phone className="w-4 h-4" /> Call Farmer
           </Button>
-          <Button variant="outline" size="sm" className="flex-1 h-10" onClick={() => window.open(`sms:${order.farmer_phone}`)}>
-            <MessageCircle className="w-4 h-4" strokeWidth={1.5} /> Message farmer
+          <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={() => window.open(`sms:${order.farmer_phone}`)}>
+            <MessageCircle className="w-4 h-4" /> Message Farmer
           </Button>
         </div>
       )}
 
-      {/* Progress steps */}
+      {/* Step Tracker */}
       {order.status !== "rejected" && (
         <Card>
-          <CardHeader className="pb-4">
-            <CardTitle>Delivery progress</CardTitle>
+          <CardHeader>
+            <CardTitle className="text-base sm:text-lg">Delivery Progress</CardTitle>
           </CardHeader>
-          <CardContent className="overflow-x-auto no-scrollbar pb-6">
-            <div className="flex items-center justify-between min-w-[360px] px-2">
+          <CardContent className="overflow-x-auto no-scrollbar pb-4">
+            <div className="flex items-center justify-between min-w-[340px] sm:min-w-0 px-2">
               {STEPS.map((step, idx) => {
                 const isCompleted = idx <= currentStepIdx;
                 const isCurrent = idx === currentStepIdx;
                 return (
                   <div key={step.key} className="flex flex-col items-center relative flex-1">
                     {idx > 0 && (
-                      <div className={`absolute top-4 -left-1/2 w-full h-px ${idx <= currentStepIdx ? "bg-primary" : "bg-border"}`} />
+                      <div
+                        className={`absolute top-4 -left-1/2 w-full h-0.5 ${idx <= currentStepIdx ? "bg-primary" : "bg-border"}`}
+                        style={{ zIndex: 0 }}
+                      />
                     )}
-                    <div
-                      className={`relative z-10 w-8 h-8 rounded-full flex items-center justify-center border ${
-                        isCompleted
-                          ? "bg-primary border-primary text-primary-foreground"
-                          : "bg-background border-border text-muted-foreground"
-                      } ${isCurrent ? "ring-4 ring-primary/15" : ""}`}
-                    >
-                      {isCompleted ? <CheckCircle className="w-4 h-4" strokeWidth={1.5} /> : <Circle className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                    <div className={`relative z-10 w-8 h-8 rounded-full flex items-center justify-center transition-all ${
+                      isCompleted ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+                    } ${isCurrent ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}>
+                      {isCompleted ? <CheckCircle className="w-4 h-4" /> : <Circle className="w-4 h-4" />}
                     </div>
-                    <span className={`text-xs mt-2 text-center whitespace-nowrap ${isCompleted ? "text-foreground font-medium" : "text-muted-foreground"}`}>
+                    <span className={`text-[10px] sm:text-xs mt-2 text-center whitespace-nowrap sm:whitespace-normal px-1 ${isCompleted ? "text-foreground font-medium" : "text-muted-foreground"}`}>
                       {step.label}
                     </span>
                   </div>
@@ -293,75 +268,108 @@ const OrderTracking = () => {
         </Card>
       )}
 
+      {/* Pending Guidance Box */}
       {order.status === "pending" && (
-        <div className="p-4 bg-card border border-agri-amber/30 rounded-xl text-xs space-y-1.5">
-          <p className="font-medium text-agri-amber inline-flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5" strokeWidth={1.5} /> Awaiting farmer acceptance
-          </p>
+        <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+              ⏳ Awaiting Farmer Acceptance
+            </span>
+            <Badge variant="outline" className="text-[10px] bg-amber-500/20 border-amber-500/40 text-amber-700 dark:text-amber-300">
+              Farmer Action Required
+            </Badge>
+          </div>
           <p className="text-muted-foreground leading-relaxed">
-            Your order with <span className="text-foreground font-medium">{order.farmer_name}</span> must be accepted from the farmer orders console.
+            Your order has been placed with farmer <strong>{order.farmer_name}</strong>. The farmer must review and accept it from the <strong>Farmer Portal (/farmer/orders)</strong>.
           </p>
         </div>
       )}
 
-      {/* Demo producer controls */}
+      {/* Live Simulation Controls */}
       {order.status !== "delivered" && order.status !== "rejected" && (
-        <Card className="border-dashed">
-          <CardHeader className="py-4 pb-2 flex flex-row items-center justify-between gap-2 space-y-0">
-            <span className="text-xs font-medium text-foreground">Demo producer controls</span>
-            <span className="text-xs text-muted-foreground">Advance order stage for testing</span>
+        <Card className="border-dashed border-primary/30 bg-primary/5">
+          <CardHeader className="py-3 px-4 pb-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                🧪 Quick Demo Controls (Producer Actions)
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                Simulate farmer lifecycle actions in 1-click
+              </span>
+            </div>
           </CardHeader>
-          <CardContent className="pb-4 pt-2 flex flex-wrap gap-2">
-            {order.status === "pending" && (
-              <Button size="sm" variant="outline" onClick={() => simulateStatusUpdate("accepted")}>
-                <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} /> Accept order
-              </Button>
-            )}
-            {order.status === "accepted" && (
-              <Button size="sm" variant="outline" onClick={() => simulateStatusUpdate("packed")}>
-                <Box className="w-3.5 h-3.5" strokeWidth={1.5} /> Mark packed
-              </Button>
-            )}
-            {order.status === "packed" && (
-              <Button size="sm" variant="outline" onClick={() => simulateStatusUpdate("out_for_delivery")}>
-                <Truck className="w-3.5 h-3.5" strokeWidth={1.5} /> Start delivery
-              </Button>
-            )}
-            {order.status === "out_for_delivery" && (
-              <Button size="sm" variant="outline" onClick={() => simulateStatusUpdate("delivered")}>
-                <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} /> Mark delivered
-              </Button>
-            )}
+          <CardContent className="px-4 pb-3">
+            <div className="flex flex-wrap gap-2">
+              {order.status === "pending" && (
+                <Button
+                  size="sm"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-xs"
+                  onClick={() => simulateStatusUpdate("accepted")}
+                >
+                  <CheckCircle className="w-3.5 h-3.5" /> Accept Order (Simulate Farmer)
+                </Button>
+              )}
+              {order.status === "accepted" && (
+                <Button
+                  size="sm"
+                  className="bg-blue-600 hover:bg-blue-700 text-white gap-1 text-xs"
+                  onClick={() => simulateStatusUpdate("packed")}
+                >
+                  <Box className="w-3.5 h-3.5" /> Mark Packed
+                </Button>
+              )}
+              {order.status === "packed" && (
+                <Button
+                  size="sm"
+                  className="bg-purple-600 hover:bg-purple-700 text-white gap-1 text-xs"
+                  onClick={() => simulateStatusUpdate("out_for_delivery")}
+                >
+                  <Truck className="w-3.5 h-3.5" /> Start Delivery Dispatch
+                </Button>
+              )}
+              {order.status === "out_for_delivery" && (
+                <Button
+                  size="sm"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-xs"
+                  onClick={() => simulateStatusUpdate("delivered")}
+                >
+                  <CheckCircle className="w-3.5 h-3.5" /> Mark Order Delivered
+                </Button>
+              )}
+            </div>
           </CardContent>
         </Card>
       )}
 
+      {/* Status Messages */}
       {order.status === "packed" && (
         <Card>
-          <CardContent className="py-8 text-center">
-            <Box className="w-7 h-7 mx-auto mb-2.5 text-muted-foreground" strokeWidth={1.5} />
-            <p className="text-foreground font-medium text-sm">Order packed</p>
-            <p className="text-xs text-muted-foreground mt-1">The live map appears once delivery starts.</p>
+          <CardContent className="py-6 text-center">
+            <Box className="w-10 h-10 mx-auto mb-3 text-primary" />
+            <p className="text-foreground font-medium">Order Packed</p>
+            <p className="text-sm text-muted-foreground">Waiting for dispatch. Live map will appear once the farmer starts delivery.</p>
           </CardContent>
         </Card>
       )}
 
       {order.status === "delivered" && (
         <Card>
-          <CardContent className="py-8 text-center">
-            <CheckCircle className="w-7 h-7 mx-auto mb-2.5 text-primary" strokeWidth={1.5} />
-            <p className="text-foreground font-medium text-base">Order delivered</p>
-            <p className="text-xs text-muted-foreground mt-1">Delivery has been confirmed for this order.</p>
+          <CardContent className="py-6 text-center">
+            <CheckCircle className="w-10 h-10 mx-auto mb-3 text-primary" />
+            <p className="text-foreground font-medium text-lg">Order Delivered Successfully!</p>
+            <p className="text-sm text-muted-foreground">Your order has been delivered. Thank you!</p>
           </CardContent>
         </Card>
       )}
 
+      {/* Live Map */}
       {order.status === "out_for_delivery" && consumerLocation && (
         <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-primary" strokeWidth={1.5} /> Live delivery tracking
-            </CardTitle>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <MapPin className="w-5 h-5 text-primary animate-pulse" />
+              <CardTitle className="text-lg">Live Delivery Tracking</CardTitle>
+            </div>
           </CardHeader>
           <CardContent>
             <LiveTrackingMap
