@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
-import { Upload, Camera, ScanLine, Loader2, AlertTriangle, ShieldAlert, X } from "lucide-react";
+import { Upload, Camera, ScanLine, AlertTriangle, ShieldAlert, X } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -23,6 +24,7 @@ const CropScanner = () => {
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [imageSizeKb, setImageSizeKb] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
+  const [isProcessingImage, setIsProcessingImage] = useState(false);
   const [scanStage, setScanStage] = useState<string>("");
   const [scanError, setScanError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -161,6 +163,7 @@ const CropScanner = () => {
         setFileError(null);
         setScanError(null);
 
+        setIsProcessingImage(true);
         try {
           const { previewUrl, base64, sizeKb } = await optimizeImage(rawDataUrl);
           setImagePreview(previewUrl);
@@ -173,6 +176,8 @@ const CropScanner = () => {
           setImageBase64(rawDataUrl.split(",")[1]);
           setResult(null);
           toast.success("Image captured");
+        } finally {
+          setIsProcessingImage(false);
         }
       }
     }
@@ -198,6 +203,7 @@ const CropScanner = () => {
       return;
     }
 
+    setIsProcessingImage(true);
     try {
       const { previewUrl, base64, sizeKb } = await optimizeImage(file);
       setImagePreview(previewUrl);
@@ -210,6 +216,8 @@ const CropScanner = () => {
       const msg = "Could not read this image. Select a valid JPEG, PNG, or WebP photo.";
       setFileError(msg);
       toast.error(msg);
+    } finally {
+      setIsProcessingImage(false);
     }
   };
 
@@ -221,7 +229,7 @@ const CropScanner = () => {
     setLoading(true);
     setResult(null);
     setScanError(null);
-    setScanStage("Analyzing leaf via primary vision service");
+    setScanStage("Scanning your crop...");
 
     let diagnosticResult: ScanResult | null = null;
     const controller = new AbortController();
@@ -245,7 +253,7 @@ const CropScanner = () => {
 
       // Channel 2: FastAPI Backend route failover
       try {
-        setScanStage("Checking secondary diagnostic service");
+        setScanStage("Identifying possible diseases...");
         const failoverRes = await fetch(`${API_BASE}/crop-disease-scan`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -370,7 +378,15 @@ const CropScanner = () => {
             className="border border-dashed border-input rounded-xl bg-background hover:bg-muted/50 transition-colors duration-150 cursor-pointer overflow-hidden aspect-[4/3] flex flex-col items-center justify-center text-center p-4"
             onClick={() => fileInputRef.current?.click()}
           >
-            {imagePreview ? (
+            {isProcessingImage ? (
+              <AgriLoader
+                variant="upload"
+                size="lg"
+                layout="stack"
+                label="Uploading image..."
+                sublabel="Processing image..."
+              />
+            ) : imagePreview ? (
               <img src={imagePreview} alt="Selected crop leaf preview" className="w-full h-full rounded-lg object-cover" />
             ) : (
               <div className="space-y-2 max-w-[240px]">
@@ -397,13 +413,13 @@ const CropScanner = () => {
             </Button>
           </div>
 
-          <Button onClick={handleAnalyze} disabled={loading || !imageBase64} className="w-full h-11">
+          <Button onClick={handleAnalyze} disabled={loading || isProcessingImage || !imageBase64} className="w-full h-11">
             {loading ? (
-              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
+              <AgriLoaderIcon variant="scanner" size="xs" />
             ) : (
               <ScanLine className="w-4 h-4" strokeWidth={1.5} />
             )}
-            {loading ? scanStage || "Analyzing image..." : "Analyze image"}
+            {loading ? scanStage || "Scanning your crop..." : "Analyze image"}
           </Button>
         </section>
 
@@ -421,11 +437,13 @@ const CropScanner = () => {
           <div className="p-5 sm:p-6 flex-1 bg-card">
             {loading && (
               <div className="flex flex-col items-center justify-center text-center py-20 h-full gap-3">
-                <Loader2 className="w-7 h-7 text-primary animate-spin" strokeWidth={1.5} />
-                <div>
-                  <p className="text-sm font-medium text-foreground">Analyzing leaf photo</p>
-                  <p className="text-xs text-muted-foreground mt-1">{scanStage || "Running diagnostic pipeline"}</p>
-                </div>
+                <AgriLoader
+                  variant="scanner"
+                  size="lg"
+                  layout="stack"
+                  label="Scanning your crop..."
+                  sublabel={scanStage || "Analyzing leaf condition..."}
+                />
               </div>
             )}
 

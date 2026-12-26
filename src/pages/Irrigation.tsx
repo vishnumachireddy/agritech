@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { Clock, Loader2 } from "lucide-react";
+import { Clock } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { Badge } from "@/components/ui/badge";
 
@@ -65,8 +66,8 @@ const Irrigation = () => {
         <div className="pb-5 border-b border-border">
           <h1 className="text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-foreground">Irrigation</h1>
         </div>
-        <div className="flex items-center gap-2 text-sm text-muted-foreground py-12 justify-center">
-          <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> Loading irrigation plan...
+        <div className="py-12 flex justify-center">
+          <AgriLoader variant="plant" size="lg" layout="stack" label="Preparing crop recommendations..." />
         </div>
       </div>
     );

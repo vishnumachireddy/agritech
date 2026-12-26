@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
@@ -122,7 +123,9 @@ const MyOrders = () => {
       </div>
 
       {loading ? (
-        <p className="text-muted-foreground text-sm py-8 text-center">Loading orders...</p>
+        <div className="py-12 flex justify-center">
+          <AgriLoader variant="delivery" size="lg" layout="stack" label="Updating delivery status..." />
+        </div>
       ) : orders.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center text-muted-foreground text-sm">

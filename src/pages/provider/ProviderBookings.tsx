@@ -3,7 +3,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { Loader2, Plane, CheckCircle2, Clock, MapPin, Calendar, XCircle, Play } from "lucide-react";
+import { Plane, CheckCircle2, Clock, MapPin, Calendar, XCircle, Play } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { API_BASE } from "@/config";
 
 interface SprayBooking {
@@ -106,9 +107,8 @@ const ProviderBookings = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
-        <Loader2 className="w-4 h-4 animate-spin text-primary" strokeWidth={1.5} />
-        <span>Loading operator dispatch queue...</span>
+      <div className="flex items-center justify-center py-12">
+        <AgriLoader variant="delivery" size="lg" layout="stack" label="Updating delivery status..." />
       </div>
     );
   }
@@ -190,7 +190,7 @@ const ProviderBookings = () => {
                   {b.status === "PENDING" && (
                     <>
                       <Button size="sm" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "ACCEPTED")} className="flex-1 h-9">
-                        {updatingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                        {updatingId === b.id ? <AgriLoaderIcon variant="delivery" size="xs" /> : <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />}
                         Accept request
                       </Button>
                       <Button size="sm" variant="outline" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "REJECTED")} className="flex-1 h-9 text-destructive hover:text-destructive">
@@ -201,21 +201,21 @@ const ProviderBookings = () => {
 
                   {b.status === "ACCEPTED" && (
                     <Button size="sm" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "SCHEDULED")} className="w-full h-9">
-                      {updatingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                      {updatingId === b.id ? <AgriLoaderIcon variant="delivery" size="xs" /> : <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} />}
                       Schedule crew
                     </Button>
                   )}
 
                   {b.status === "SCHEDULED" && (
                     <Button size="sm" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "IN_PROGRESS")} className="w-full h-9">
-                      {updatingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Play className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                      {updatingId === b.id ? <AgriLoaderIcon variant="delivery" size="xs" /> : <Play className="w-3.5 h-3.5" strokeWidth={1.5} />}
                       Start spraying
                     </Button>
                   )}
 
                   {b.status === "IN_PROGRESS" && (
                     <Button size="sm" disabled={updatingId === b.id} onClick={() => handleUpdateStatus(b.id, "COMPLETED")} className="w-full h-9">
-                      {updatingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                      {updatingId === b.id ? <AgriLoaderIcon variant="delivery" size="xs" /> : <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />}
                       Mark completed
                     </Button>
                   )}

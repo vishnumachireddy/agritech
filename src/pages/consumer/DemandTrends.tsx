@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts";
-import { Loader2 } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 
 interface OrderData {
   crop_name: string;
@@ -122,9 +122,8 @@ const DemandTrends = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
-        <Loader2 className="w-4 h-4 animate-spin text-primary" strokeWidth={1.5} />
-        <span>Loading market trends...</span>
+      <div className="flex items-center justify-center py-12">
+        <AgriLoader variant="market" size="lg" layout="stack" label="Updating price information..." />
       </div>
     );
   }

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { ArrowRight, MapPin } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -192,7 +193,7 @@ const Dashboard = () => {
 
           {loading ? (
             <div className="h-[280px] flex items-center justify-center text-sm text-muted-foreground">
-              Loading order data...
+              <AgriLoader variant="plant" size="lg" layout="stack" label="Preparing your dashboard..." />
             </div>
           ) : orders.length === 0 ? (
             <div className="h-[280px] rounded-lg border border-dashed border-border flex flex-col items-center justify-center text-center px-6">
@@ -290,7 +291,11 @@ const Dashboard = () => {
 
         {recentOrders.length === 0 ? (
           <div className="px-5 py-8 text-center text-sm text-muted-foreground">
-            {loading ? "Loading orders..." : "No orders to display."}
+            {loading ? (
+              <AgriLoader variant="plant" size="sm" iconClassName="text-primary" label="Preparing your dashboard..." />
+            ) : (
+              "No orders to display."
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">

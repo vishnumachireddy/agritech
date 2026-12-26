@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
+import { AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -426,7 +427,14 @@ const Register = () => {
               )}
 
               <Button type="submit" className="w-full h-11 text-sm font-medium mt-2" disabled={sendingOtp}>
-                {sendingOtp ? "Sending verification code..." : "Verify email and register"}
+                {sendingOtp ? (
+                  <>
+                    <AgriLoaderIcon variant="sprout" size="xs" />
+                    Creating your account...
+                  </>
+                ) : (
+                  "Verify email and register"
+                )}
               </Button>
             </form>
 
@@ -479,7 +487,14 @@ const Register = () => {
               disabled={sendingOtp || verifyingOtp}
               className="w-full sm:w-auto"
             >
-              {sendingOtp ? "Resending..." : "Resend code"}
+              {sendingOtp ? (
+                <>
+                  <AgriLoaderIcon variant="sprout" size="xs" />
+                  Creating your account...
+                </>
+              ) : (
+                "Resend code"
+              )}
             </Button>
             <Button
               type="button"
@@ -487,7 +502,14 @@ const Register = () => {
               onClick={handleVerifyAndCompleteRegister}
               disabled={verifyingOtp || otpCode.length !== 6}
             >
-              {verifyingOtp ? "Verifying..." : "Verify and complete"}
+              {verifyingOtp ? (
+                <>
+                  <AgriLoaderIcon variant="sprout" size="xs" />
+                  Verifying your session...
+                </>
+              ) : (
+                "Verify and complete"
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

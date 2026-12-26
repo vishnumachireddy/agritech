@@ -3,7 +3,8 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from "react-
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, Navigation, Clock, Route, Phone } from "lucide-react";
+import { Navigation, Clock, Route, Phone } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 
@@ -228,8 +229,13 @@ const LiveTrackingMap = ({ orderId, consumerLat, consumerLng, initialFarmerLat, 
   if (farmerPos[0] === 0 && farmerPos[1] === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-        <Loader2 className="w-8 h-8 animate-spin mb-3" />
-        <p className="text-sm">Waiting for farmer to start delivery...</p>
+        <AgriLoader
+          variant="delivery"
+          size="lg"
+          layout="stack"
+          label="Updating delivery status..."
+          sublabel="Waiting for farmer to start delivery..."
+        />
       </div>
     );
   }

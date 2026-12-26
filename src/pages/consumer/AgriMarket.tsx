@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -149,7 +150,9 @@ const AgriMarket = () => {
       </div>
 
       {loading ? (
-        <p className="text-muted-foreground text-sm">Loading market data...</p>
+        <div className="py-12 flex justify-center">
+          <AgriLoader variant="market" size="lg" layout="stack" label="Fetching market prices..." />
+        </div>
       ) : filtered.length === 0 ? (
         <p className="text-muted-foreground text-sm">No crops available.</p>
       ) : (

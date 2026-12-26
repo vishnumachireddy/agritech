@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
@@ -191,7 +192,14 @@ const OrderModal = ({ item, mode, userId, onClose }: OrderModalProps) => {
         <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
           <Button variant="outline" onClick={onClose} className="h-9 touch-target">Cancel</Button>
           <Button onClick={handleSubmit} disabled={submitting} className="h-9 touch-target">
-            {submitting ? "Processing..." : "Confirm"}
+            {submitting ? (
+              <>
+                <AgriLoaderIcon variant="delivery" size="xs" />
+                Processing your order...
+              </>
+            ) : (
+              "Confirm"
+            )}
           </Button>
         </DialogFooter>
       </DialogContent>

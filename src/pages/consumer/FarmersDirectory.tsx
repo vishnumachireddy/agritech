@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { MapPin, Wheat, Ruler, Package, IndianRupee, Droplets } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 
 interface FarmerWithDetails {
   id: string;
@@ -84,7 +85,9 @@ const FarmersDirectory = () => {
         className="w-full max-w-sm h-10 text-sm bg-card"
       />
       {loading ? (
-        <p className="text-muted-foreground text-sm">Loading farmers...</p>
+        <div className="py-12 flex justify-center">
+          <AgriLoader variant="basket" size="lg" layout="stack" label="Loading available products..." />
+        </div>
       ) : filtered.length === 0 ? (
         <p className="text-muted-foreground text-sm">No farmers found.</p>
       ) : (

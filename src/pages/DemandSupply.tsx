@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { BarChart3, AlertCircle, ArrowRight, CheckCircle, MapPin, TrendingUp, Star, Loader2, Package, Users, Calendar, Sprout, Plus, Edit3, CheckCircle2 } from "lucide-react";
+import { BarChart3, AlertCircle, ArrowRight, CheckCircle, MapPin, TrendingUp, Star, Package, Users, Calendar, Sprout, Plus, Edit3, CheckCircle2 } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -538,7 +539,7 @@ const DemandSupply = () => {
 
       {loading ? (
         <div className="flex justify-center py-12">
-          <Loader2 className="w-5 h-5 animate-spin text-primary" strokeWidth={1.5} />
+          <AgriLoader variant="market" size="lg" layout="stack" label="Fetching market prices..." />
         </div>
       ) : tab === "production" ? (
         <div className="space-y-4">
@@ -890,7 +891,7 @@ const DemandSupply = () => {
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={publishing} className="gap-1.5">
-                {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                {publishing ? <AgriLoaderIcon variant="seed" size="xs" /> : <Plus className="w-3.5 h-3.5" />}
                 Publish Batch
               </Button>
             </DialogFooter>
@@ -934,7 +935,7 @@ const DemandSupply = () => {
                   Cancel
                 </Button>
                 <Button size="sm" onClick={handleUpdateCropQuantity} disabled={updatingCropQty} className="gap-1.5">
-                  {updatingCropQty ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  {updatingCropQty ? <AgriLoaderIcon variant="wheat" size="xs" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
                   Save & Notify Buyers
                 </Button>
               </DialogFooter>
@@ -982,7 +983,14 @@ const DemandSupply = () => {
           <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
             <Button variant="outline" onClick={() => setSelectedDemand(null)}>Cancel</Button>
             <Button onClick={handleCommit} disabled={committing || !commitmentQuantity}>
-              {committing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : "Confirm Commitment"}
+              {committing ? (
+                <>
+                  <AgriLoaderIcon variant="wheat" size="xs" className="mr-1.5" />
+                  Calculating estimated yield...
+                </>
+              ) : (
+                "Confirm Commitment"
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

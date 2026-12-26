@@ -1,7 +1,7 @@
 import { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import { Loader2 } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 
 interface RoleGuardProps {
   children: ReactNode;
@@ -14,12 +14,7 @@ const RoleGuard = ({ children, allowedRole }: RoleGuardProps) => {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          <span className="text-sm font-medium text-muted-foreground">
-            Loading AgroSmart AI...
-          </span>
-        </div>
+        <AgriLoader variant="sprout" size="lg" layout="stack" label="Verifying your session..." />
       </div>
     );
   }

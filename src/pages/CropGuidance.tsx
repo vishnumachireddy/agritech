@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Sprout, TestTube, Coins, TrendingUp, MessageSquare, Loader2, Send, Lightbulb, CheckCircle, AlertTriangle } from "lucide-react";
+import { Sprout, TestTube, Coins, TrendingUp, MessageSquare, Send, Lightbulb, CheckCircle, AlertTriangle } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -292,8 +293,8 @@ const TabRecommendation = () => {
           </div>
 
           <Button type="submit" disabled={loading} className="w-full h-11">
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : null}
-            {loading ? "Evaluating inputs..." : "Generate recommendation"}
+            {loading ? <AgriLoaderIcon variant="seed" size="xs" /> : null}
+            {loading ? "Preparing crop recommendations..." : "Generate recommendation"}
           </Button>
         </form>
 
@@ -380,7 +381,14 @@ const TabSoilAnalysis = () => {
             <SmartInput label="Rainfall (mm)" value={form.rainfall} onChange={(v) => setForm({ ...form, rainfall: v })} options={rainfallOptions} type="number" placeholder="150" />
           </div>
           <Button type="submit" disabled={loading} className="w-full h-11">
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : "Analyze soil"}
+            {loading ? (
+              <>
+                <AgriLoaderIcon variant="seed" size="xs" />
+                Preparing crop recommendations...
+              </>
+            ) : (
+              "Analyze soil"
+            )}
           </Button>
         </form>
 
@@ -452,7 +460,14 @@ const TabProfitEstimation = () => {
             </div>
           </div>
           <Button type="submit" disabled={loading} className="w-full h-11">
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : "Calculate profit"}
+            {loading ? (
+              <>
+                <AgriLoaderIcon variant="wheat" size="xs" />
+                Calculating estimated yield...
+              </>
+            ) : (
+              "Calculate profit"
+            )}
           </Button>
         </form>
 
@@ -532,7 +547,14 @@ const TabMarketStrategy = () => {
             </div>
           </div>
           <Button type="submit" disabled={loading} className="w-full h-11">
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : "Evaluate strategy"}
+            {loading ? (
+              <>
+                <AgriLoaderIcon variant="market" size="xs" />
+                Updating price information...
+              </>
+            ) : (
+              "Evaluate strategy"
+            )}
           </Button>
         </form>
 
@@ -636,8 +658,8 @@ const TabChat = () => {
           ))}
           {loading && (
             <div className="flex justify-start">
-              <div className="bg-card border border-border px-4 py-2.5 rounded-xl inline-flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> Preparing response...
+              <div className="bg-card border border-border px-4 py-2.5 rounded-xl text-xs text-muted-foreground">
+                <AgriLoader variant="chat" size="sm" iconClassName="text-primary" label="AgroSmart AI is thinking..." />
               </div>
             </div>
           )}

@@ -8,7 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { Loader2, Plane, CheckCircle2, Clock, MapPin, Calendar, Phone, XCircle, Wrench, Star } from "lucide-react";
+import { Plane, CheckCircle2, Clock, MapPin, Calendar, Phone, XCircle, Wrench, Star } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { API_BASE } from "@/config";
 
 interface Provider {
@@ -246,9 +247,8 @@ const DroneBooking = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
-        <Loader2 className="w-4 h-4 animate-spin text-primary" strokeWidth={1.5} />
-        <span>Loading spray bookings...</span>
+      <div className="flex items-center justify-center py-12">
+        <AgriLoader variant="plant" size="lg" layout="stack" label="Preparing your dashboard..." />
       </div>
     );
   }
@@ -427,8 +427,8 @@ const DroneBooking = () => {
             )}
 
             <Button onClick={handleSubmitBooking} disabled={submitting} className="w-full h-11">
-              {submitting ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : null}
-              {submitting ? "Submitting request..." : "Submit booking request"}
+              {submitting ? <AgriLoaderIcon variant="delivery" size="xs" /> : null}
+              {submitting ? "Processing your order..." : "Submit booking request"}
             </Button>
           </CardContent>
         </Card>

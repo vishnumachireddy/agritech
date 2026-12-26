@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Landmark, Search, ExternalLink, Shield, ShieldCheck, Leaf, BarChart3, Building, Loader2 } from "lucide-react";
+import { Landmark, Search, ExternalLink, Shield, ShieldCheck, Leaf, BarChart3, Building } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -169,9 +170,8 @@ const GovtSchemes = () => {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-16 text-sm text-muted-foreground gap-2">
-          <Loader2 className="w-4 h-4 animate-spin text-primary" strokeWidth={1.5} />
-          <span>Loading schemes...</span>
+        <div className="flex items-center justify-center py-16">
+          <AgriLoader variant="plant" size="lg" layout="stack" label="Preparing your dashboard..." />
         </div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-muted-foreground text-sm rounded-xl border border-dashed border-border bg-card">

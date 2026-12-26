@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { Loader2, Plus, MapPin, Calendar, Package, CheckCircle2, Truck, Box, Clock, Edit3, ArrowUpRight, Sprout, ShoppingCart, UserCheck, ShieldCheck } from "lucide-react";
+import { Plus, MapPin, Calendar, Package, CheckCircle2, Truck, Box, Clock, Edit3, ArrowUpRight, Sprout, ShoppingCart, UserCheck, ShieldCheck } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Progress } from "@/components/ui/progress";
 import { API_BASE } from "@/config";
 
@@ -526,10 +527,12 @@ const BulkOrders = () => {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <Loader2 className="w-6 h-6 animate-spin text-primary" />
-        <span className="ml-2 text-muted-foreground">
-          {language === "te" ? "బల్క్ ఆర్డర్లు లోడ్ అవుతున్నాయి..." : "Loading bulk contracts..."}
-        </span>
+        <AgriLoader
+          variant="basket"
+          size="lg"
+          layout="stack"
+          label={language === "te" ? "బల్క్ ఆర్డర్లు లోడ్ అవుతున్నాయి..." : "Loading available products..."}
+        />
       </div>
     );
   }
@@ -880,7 +883,7 @@ const BulkOrders = () => {
                   Cancel
                 </Button>
                 <Button type="submit" size="sm" disabled={orderSubmitting} className="gap-1.5">
-                  {orderSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  {orderSubmitting ? <AgriLoaderIcon variant="delivery" size="xs" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
                   Confirm Bulk Order
                 </Button>
               </DialogFooter>
@@ -955,7 +958,7 @@ const BulkOrders = () => {
               disabled={updatingFulfillment}
               className="gap-1"
             >
-              {updatingFulfillment ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Save Quantity
+              {updatingFulfillment ? <AgriLoaderIcon variant="wheat" size="xs" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Save Quantity
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1046,7 +1049,7 @@ const BulkOrders = () => {
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={submitting} className="gap-1">
-                {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                {submitting ? <AgriLoaderIcon variant="delivery" size="xs" /> : <Plus className="w-3.5 h-3.5" />}
                 Publish Demand
               </Button>
             </DialogFooter>

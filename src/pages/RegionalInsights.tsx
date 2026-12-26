@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { MapPin, Calendar, ArrowRight } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { Badge } from "@/components/ui/badge";
 
@@ -238,8 +239,8 @@ const RegionalInsights = () => {
       </div>
 
       {loading ? (
-        <div className="bg-card rounded-xl p-12 text-center card-shadow border border-border text-sm text-muted-foreground">
-          Loading regional insights...
+        <div className="bg-card rounded-xl p-12 text-center card-shadow border border-border">
+          <AgriLoader variant="market" size="lg" layout="stack" label="Fetching market prices..." />
         </div>
       ) : (
         <>

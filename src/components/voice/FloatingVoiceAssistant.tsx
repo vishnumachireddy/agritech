@@ -4,6 +4,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { useVoiceAssistant } from "@/context/VoiceAssistantContext";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { useLanguage } from "@/hooks/useLanguage";
 import {
   Mic,
@@ -325,7 +326,12 @@ export const FloatingVoiceAssistant: React.FC = () => {
             {isProcessing && (
               <div className="flex items-start">
                 <div className="bg-card text-muted-foreground border border-border rounded-xl px-3.5 py-2 text-xs">
-                  {isTelugu ? "సమాచారం పరిశీలిస్తున్నాను..." : "Finding data..."}
+                  <AgriLoader
+                    variant="chat"
+                    size="sm"
+                    iconClassName="text-primary"
+                    label={isTelugu ? "AgroSmart AI ఆలోచిస్తోంది..." : "AgroSmart AI is thinking..."}
+                  />
                 </div>
               </div>
             )}

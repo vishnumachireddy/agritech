@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import {
   Sun,
   CloudSun,
@@ -15,7 +16,6 @@ import {
   Thermometer,
   AlertTriangle,
   Info,
-  Loader2,
   Navigation,
   RefreshCw,
   Search,
@@ -418,7 +418,11 @@ const Weather = () => {
             </Badge>
           )}
           <Button size="sm" variant="outline" onClick={handleRefresh} disabled={loading}>
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} strokeWidth={1.5} />
+            {loading ? (
+              <AgriLoaderIcon variant="weather" size="xs" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+            )}
             Refresh
           </Button>
         </div>
@@ -470,7 +474,7 @@ const Weather = () => {
               disabled={locationStatus === "requesting"}
             >
               {locationStatus === "requesting" ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                <AgriLoaderIcon variant="weather" size="xs" />
               ) : (
                 <Navigation className="w-3.5 h-3.5" strokeWidth={1.5} />
               )}
@@ -516,9 +520,13 @@ const Weather = () => {
 
       {loading ? (
         <div className="bg-card rounded-xl p-12 text-center card-shadow border border-border">
-          <Loader2 className="w-6 h-6 animate-spin mx-auto mb-3 text-primary" strokeWidth={1.5} />
-          <p className="text-sm font-medium text-foreground">Loading weather conditions</p>
-          <p className="text-xs text-muted-foreground mt-1">Resolving coordinates and local forecast</p>
+          <AgriLoader
+            variant="weather"
+            size="lg"
+            layout="stack"
+            label="Fetching weather information..."
+            sublabel="Resolving coordinates and local forecast"
+          />
         </div>
       ) : error ? (
         <div className="bg-card rounded-xl p-8 text-center card-shadow border border-border">
@@ -719,7 +727,7 @@ const Weather = () => {
                 }
               >
                 {sendingAlert ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                  <AgriLoaderIcon variant="weather" size="xs" />
                 ) : (
                   <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
                 )}

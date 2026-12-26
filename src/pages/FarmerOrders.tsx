@@ -5,7 +5,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { CheckCircle, XCircle, Truck, Box, Loader2, MapPin, Navigation } from "lucide-react";
+import { CheckCircle, XCircle, Truck, Box, MapPin, Navigation } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { API_BASE } from "@/config";
 
 interface OrderRow {
@@ -268,11 +269,11 @@ const FarmerOrders = () => {
         return (
           <div className="flex gap-2 w-full sm:w-auto">
             <Button size="sm" className="flex-1 sm:flex-initial h-9" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "accepted")}>
-              {isAccepting ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
+              {isAccepting ? <AgriLoaderIcon variant="delivery" size="xs" /> : <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
               Accept
             </Button>
             <Button size="sm" variant="outline" className="flex-1 sm:flex-initial h-9 text-destructive hover:text-destructive" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "rejected")}>
-              {isRejecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
+              {isRejecting ? <AgriLoaderIcon variant="delivery" size="xs" /> : <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
               Reject
             </Button>
           </div>
@@ -280,14 +281,14 @@ const FarmerOrders = () => {
       case "accepted":
         return (
           <Button size="sm" className="w-full sm:w-auto h-9" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "packed")}>
-            {isPacking ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Box className="w-3.5 h-3.5" strokeWidth={1.5} />}
+            {isPacking ? <AgriLoaderIcon variant="delivery" size="xs" /> : <Box className="w-3.5 h-3.5" strokeWidth={1.5} />}
             Mark packed
           </Button>
         );
       case "packed":
         return (
           <Button size="sm" className="w-full sm:w-auto h-9" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "out_for_delivery")}>
-            {isStartingDelivery ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Truck className="w-3.5 h-3.5" strokeWidth={1.5} />}
+            {isStartingDelivery ? <AgriLoaderIcon variant="delivery" size="xs" /> : <Truck className="w-3.5 h-3.5" strokeWidth={1.5} />}
             Start delivery
           </Button>
         );
@@ -295,7 +296,7 @@ const FarmerOrders = () => {
         return (
           <div className="flex gap-2 flex-wrap w-full sm:w-auto">
             <Button size="sm" className="flex-1 sm:flex-initial h-9" disabled={isThisOrderUpdating} onClick={() => updateStatus(order.id, "delivered")}>
-              {isDelivering ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
+              {isDelivering ? <AgriLoaderIcon variant="delivery" size="xs" /> : <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
               Mark delivered
             </Button>
             {activeTrackingOrderRef.current === order.id ? (
@@ -335,7 +336,9 @@ const FarmerOrders = () => {
       </div>
 
       {loading ? (
-        <div className="py-12 text-center text-sm text-muted-foreground">Loading orders...</div>
+        <div className="py-12 flex justify-center">
+          <AgriLoader variant="delivery" size="lg" layout="stack" label="Updating delivery status..." />
+        </div>
       ) : orders.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center text-muted-foreground text-sm">

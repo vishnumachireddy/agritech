@@ -6,7 +6,7 @@ import MarketplaceFilters from "@/components/marketplace/MarketplaceFilters";
 import CropCard, { type MarketCrop } from "@/components/marketplace/CropCard";
 import OrderModal from "@/components/marketplace/OrderModal";
 import { Button } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 
 const ITEMS_PER_PAGE = 20;
 
@@ -263,8 +263,7 @@ const Marketplace = () => {
 
       {loading ? (
         <div className="flex items-center justify-center py-12">
-          <Loader2 className="w-6 h-6 animate-spin text-primary" />
-          <span className="ml-2 text-muted-foreground">Loading marketplace...</span>
+          <AgriLoader variant="basket" size="lg" layout="stack" label="Loading available products..." />
         </div>
       ) : paginated.length === 0 ? (
         <div className="text-center py-12">

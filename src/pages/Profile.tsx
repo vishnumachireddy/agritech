@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -237,7 +238,11 @@ const UnifiedProfile = () => {
     };
 
     if (loading) {
-        return <div className="p-8 text-center text-sm text-muted-foreground">Loading profile...</div>;
+        return (
+            <div className="p-12 flex justify-center">
+                <AgriLoader variant="sprout" size="lg" layout="stack" label="Verifying your session..." />
+            </div>
+        );
     }
 
     const completionPct = calculateCompletion();
@@ -257,7 +262,7 @@ const UnifiedProfile = () => {
                 {editMode && (
                     <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
                         <Button variant="outline" size="sm" onClick={handleCancel} disabled={saving} className="w-full sm:w-auto"><X className="w-4 h-4 mr-1.5" strokeWidth={1.5} /> Cancel</Button>
-                        <Button size="sm" onClick={handleSave} disabled={saving} className="w-full sm:w-auto"><Save className="w-4 h-4 mr-1.5" strokeWidth={1.5} /> {saving ? 'Saving...' : 'Save changes'}</Button>
+                        <Button size="sm" onClick={handleSave} disabled={saving} className="w-full sm:w-auto">{saving ? <AgriLoaderIcon variant="sprout" size="xs" className="mr-1.5" /> : <Save className="w-4 h-4 mr-1.5" strokeWidth={1.5} />} {saving ? 'Saving...' : 'Save changes'}</Button>
                     </div>
                 )}
             </div>
@@ -275,8 +280,12 @@ const UnifiedProfile = () => {
                                         <span className="text-2xl font-medium text-foreground">{formData.full_name?.charAt(0).toUpperCase() || "U"}</span>
                                     )}
                                     {editMode && (
-                                        <label className="absolute inset-0 bg-black/50 cursor-pointer flex items-center justify-center transition-opacity opacity-0 hover:opacity-100">
-                                            <Camera className="w-5 h-5 text-white" strokeWidth={1.5} />
+                                        <label className={`absolute inset-0 bg-black/50 cursor-pointer flex items-center justify-center transition-opacity ${uploading ? "opacity-100" : "opacity-0 hover:opacity-100"}`}>
+                                            {uploading ? (
+                                                <AgriLoaderIcon variant="upload" size="md" className="text-white" />
+                                            ) : (
+                                                <Camera className="w-5 h-5 text-white" strokeWidth={1.5} />
+                                            )}
                                             <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} disabled={uploading} />
                                         </label>
                                     )}

@@ -4,7 +4,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ShieldCheck, Leaf, Award, MapPin, Loader2, Sprout, FlaskConical, PackageCheck, Truck, CalendarDays } from "lucide-react";
+import { ShieldCheck, Leaf, Award, MapPin, Sprout, FlaskConical, PackageCheck, Truck, CalendarDays } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 
 interface OrderOption {
   id: string;
@@ -170,8 +171,7 @@ const Traceability = () => {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <Loader2 className="w-6 h-6 animate-spin text-primary" />
-        <span className="ml-2 text-muted-foreground">Loading traceability...</span>
+        <AgriLoader variant="plant" size="lg" layout="stack" label="Preparing your dashboard..." />
       </div>
     );
   }
@@ -215,7 +215,7 @@ const Traceability = () => {
 
           {traceLoading && (
             <div className="flex items-center justify-center py-8">
-              <Loader2 className="w-5 h-5 animate-spin text-primary" />
+              <AgriLoader variant="plant" size="md" iconClassName="text-primary" label="Updating delivery status..." />
             </div>
           )}
 

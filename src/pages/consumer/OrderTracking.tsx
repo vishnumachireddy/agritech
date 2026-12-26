@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { AgriLoader } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -185,7 +186,13 @@ const OrderTracking = () => {
     };
   }, [orderId, user]);
 
-  if (loading) return <p className="text-muted-foreground text-sm py-12 text-center">Loading order...</p>;
+  if (loading) {
+    return (
+      <div className="py-12 flex justify-center">
+        <AgriLoader variant="delivery" size="lg" layout="stack" label="Updating delivery status..." />
+      </div>
+    );
+  }
   if (!order) return <p className="text-destructive text-sm py-12 text-center">Order not found.</p>;
 
   const currentStepIdx = order.status === "rejected" ? -1 : STEPS.findIndex((s) => s.key === order.status);

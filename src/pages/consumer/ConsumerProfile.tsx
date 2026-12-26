@@ -6,7 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { LogOut, MapPin, Save, Loader2 } from "lucide-react";
+import { LogOut, MapPin, Save } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { toast } from "sonner";
 
 const ConsumerProfile = () => {
@@ -77,7 +78,13 @@ const ConsumerProfile = () => {
     navigate("/auth/login");
   };
 
-  if (!profile) return <p className="text-muted-foreground">Loading profile...</p>;
+  if (!profile) {
+    return (
+      <div className="py-12 flex justify-center">
+        <AgriLoader variant="sprout" size="lg" layout="stack" label="Verifying your session..." />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in max-w-lg">
@@ -121,11 +128,11 @@ const ConsumerProfile = () => {
             </div>
           </div>
           <Button variant="outline" size="sm" onClick={detectLocation} disabled={detectingLocation} className="w-full sm:w-auto gap-2 h-10 touch-target">
-            {detectingLocation ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4" />}
+            {detectingLocation ? <AgriLoaderIcon variant="weather" size="xs" /> : <MapPin className="w-4 h-4" />}
             Detect My Location
           </Button>
           <Button onClick={handleSave} disabled={saving} className="w-full gap-2 h-11 touch-target">
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {saving ? <AgriLoaderIcon variant="sprout" size="xs" /> : <Save className="w-4 h-4" />}
             Save Changes
           </Button>
         </CardContent>

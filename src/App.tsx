@@ -10,7 +10,7 @@ import { LanguageProvider } from "@/hooks/useLanguage";
 import { VoiceAssistantProvider } from "@/context/VoiceAssistantContext";
 import FloatingVoiceAssistant from "@/components/voice/FloatingVoiceAssistant";
 import RoleGuard from "@/components/RoleGuard";
-import { Loader2 } from "lucide-react";
+import { AgriLoader } from "@/components/ui/agri-loader";
 
 // Auth pages
 import Login from "@/pages/auth/Login";
@@ -61,10 +61,7 @@ const queryClient = new QueryClient({
 
 const RouteLoader = () => (
   <div className="min-h-[50vh] flex items-center justify-center">
-    <div className="flex flex-col items-center gap-3">
-      <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      <span className="text-xs font-medium text-muted-foreground">Loading view...</span>
-    </div>
+    <AgriLoader variant="plant" size="lg" layout="stack" label="Preparing your dashboard..." />
   </div>
 );
 

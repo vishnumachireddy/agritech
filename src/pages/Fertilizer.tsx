@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
-import { Send, Loader2, AlertTriangle } from "lucide-react";
+import { Send, AlertTriangle } from "lucide-react";
+import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Button } from "@/components/ui/button";
 import { API_BASE } from "@/config";
 import { useLanguage } from "@/hooks/useLanguage";
@@ -147,9 +148,13 @@ const Fertilizer = () => {
           ))}
           {loading && (
             <div className="flex justify-start">
-              <div className="bg-card border border-border rounded-xl px-4 py-3 inline-flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                <span>{isTelugu ? "సమాధానం సిద్ధం అవుతోంది..." : "Preparing response..."}</span>
+              <div className="bg-card border border-border rounded-xl px-4 py-3 text-xs text-muted-foreground">
+                <AgriLoader
+                  variant="chat"
+                  size="sm"
+                  iconClassName="text-primary"
+                  label={isTelugu ? "AgroSmart AI ఆలోచిస్తోంది..." : "AgroSmart AI is thinking..."}
+                />
               </div>
             </div>
           )}
@@ -193,7 +198,7 @@ const Fertilizer = () => {
             aria-label="Send message"
             className="h-11 w-11 shrink-0"
           >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Send className="w-4 h-4" strokeWidth={1.5} />}
+            {loading ? <AgriLoaderIcon variant="chat" size="xs" /> : <Send className="w-4 h-4" strokeWidth={1.5} />}
           </Button>
         </form>
       </div>
