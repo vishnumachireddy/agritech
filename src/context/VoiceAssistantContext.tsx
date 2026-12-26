@@ -1,15 +1,30 @@
 // Voice Assistant React Context for AgroSmart AI
-// Centralizes speech recognition, speech synthesis, intent resolution, and execution state across all pages.
+// Centralizes speech recognition, speech synthesis, intent resolution, multi-step memory,
+// opt-in screen capture, and verified execution state across all application routes.
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { speechRecognitionService, RecognitionState } from "@/services/voice/SpeechRecognitionService";
 import { speechSynthesisService } from "@/services/voice/SpeechSynthesisService";
 import { intentResolver, ResolvedIntent } from "@/services/voice/IntentResolver";
-import { actionRegistry, PendingAction } from "@/services/voice/ActionRegistry";
+import { actionRegistry, PendingAction, VoiceCardType } from "@/services/voice/ActionRegistry";
+import { conversationState } from "@/services/voice/ConversationState";
+import { screenCaptureService, ScreenCaptureState } from "@/services/voice/ScreenCaptureService";
 import { useLanguage } from "@/hooks/useLanguage";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
+
+export type AssistantStatus =
+  | "idle"
+  | "listening"
+  | "processing"
+  | "retrieving_data"
+  | "awaiting_details"
+  | "awaiting_confirmation"
+  | "executing"
+  | "speaking"
+  | "success"
+  | "error";
 
 export interface MessageHistoryItem {
   id: string;
@@ -18,7 +33,7 @@ export interface MessageHistoryItem {
   time: string;
   type?: string;
   targetPath?: string;
-  cardType?: "orders_list" | "order_summary" | "bulk_progress" | "weather" | "price_list" | "schemes";
+  cardType?: VoiceCardType;
   cardData?: any;
 }
 
@@ -29,22 +44,29 @@ export interface VoiceAssistantContextType {
   isMuted: boolean;
   isOpen: boolean;
   isSupported: boolean;
+  assistantStatus: AssistantStatus;
+  hasActiveFlow: boolean;
   transcript: string;
   interimTranscript: string;
   lastResponse: string;
   pendingAction: PendingAction | null;
   history: MessageHistoryItem[];
   error: string | null;
+  screenCaptureSupported: boolean;
+  screenCaptureState: ScreenCaptureState;
   startListening: () => void;
   stopListening: () => void;
   sendText: (text: string) => Promise<void>;
   confirmPendingAction: () => Promise<void>;
   cancelPendingAction: () => void;
+  cancelActiveFlow: () => void;
   toggleMute: () => void;
   stopSpeaking: () => void;
   repeatLastResponse: () => void;
   setIsOpen: (open: boolean) => void;
   clearHistory: () => void;
+  startScreenCapture: () => Promise<void>;
+  stopScreenCapture: () => void;
 }
 
 const VoiceAssistantContext = createContext<VoiceAssistantContextType | undefined>(undefined);
@@ -69,57 +91,80 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
   const [isMuted, setIsMuted] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [isSupported, setIsSupported] = useState(true);
+  const [assistantStatus, setAssistantStatus] = useState<AssistantStatus>("idle");
   const [transcript, setTranscript] = useState("");
   const [interimTranscript, setInterimTranscript] = useState("");
   const [lastResponse, setLastResponse] = useState("");
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<MessageHistoryItem[]>(() => {
-    return [
-      {
-        id: "msg_init",
-        role: "assistant",
-        text: isTelugu
-          ? "నమస్కారం! నేను మీ అగ్రోస్మార్ట్ వాయిస్ సహాయకుడిని. 'పంట స్కానర్ తెరువు', 'నేటి ధరలు' లేదా 'డ్రోన్ బుక్ చేయి' అని మాట్లాడండి."
-          : "Hello! I am your AgroSmart Voice Assistant. You can speak commands like 'Open Crop Scanner', 'Check Today's Prices', or 'Book a Drone'.",
-        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      },
-    ];
+  const [screenCaptureSupported, setScreenCaptureSupported] = useState(false);
+  const [screenCaptureState, setScreenCaptureState] = useState<ScreenCaptureState>({
+    active: false,
+    label: "",
+    startedAt: null,
   });
+  const [history, setHistory] = useState<MessageHistoryItem[]>(() => [
+    {
+      id: "msg_init",
+      role: "assistant",
+      text: isTelugu
+        ? "నమస్కారం! నేను మీ అగ్రోస్మార్ట్ వాయిస్ సహాయకుడిని. తెలుగు, ఇంగ్లీష్ లేదా మిక్స్డ్ భాషలో మాట్లాడండి: 'అన్ని పంటల ధరలు చెప్పు', 'అందుబాటులో ఉన్న డ్రోన్లు అన్నీ చెప్పు' లేదా 'ఈ స్క్రీన్ చదువు'."
+        : "Hello! I am your AgroSmart Voice Assistant. Speak or type in English, Telugu, or mixed Telugu-English (e.g., 'List all available drones', 'Read all crop prices', or 'What is on my screen?').",
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    },
+  ]);
 
   const pendingActionRef = useRef<PendingAction | null>(pendingAction);
   useEffect(() => {
     pendingActionRef.current = pendingAction;
   }, [pendingAction]);
 
-  // Ref prevents stale closures & avoids aborting active speech recognition on route/language changes
   const processUserInputRef = useRef<(input: string) => Promise<void>>(async () => {});
 
-  // Sync supported state
   useEffect(() => {
     setIsSupported(speechRecognitionService.isSupported());
+    setScreenCaptureSupported(screenCaptureService.isSupported());
+    const unsub = screenCaptureService.subscribe((st) => setScreenCaptureState(st));
+    return () => {
+      unsub();
+      screenCaptureService.stop();
+    };
   }, []);
 
-  // Sync language with speech services
   useEffect(() => {
     speechRecognitionService.setLanguage(language);
   }, [language]);
 
-  // Setup callbacks once on mount (reading latest handler via ref)
   useEffect(() => {
     speechSynthesisService.setCallbacks({
-      onStart: () => setIsSpeaking(true),
-      onEnd: () => setIsSpeaking(false),
-      onError: () => setIsSpeaking(false),
+      onStart: () => {
+        setIsSpeaking(true);
+        setAssistantStatus((prev) =>
+          prev === "awaiting_confirmation" || prev === "awaiting_details" ? prev : "speaking"
+        );
+      },
+      onEnd: () => {
+        setIsSpeaking(false);
+        setAssistantStatus((prev) => (prev === "speaking" ? "idle" : prev));
+      },
+      onError: () => {
+        setIsSpeaking(false);
+        setAssistantStatus((prev) => (prev === "speaking" ? "idle" : prev));
+      },
     });
 
     speechRecognitionService.setCallbacks({
       onStateChange: (state: RecognitionState) => {
         setIsListening(state === "listening");
-        if (state === "processing") setIsProcessing(true);
+        if (state === "listening") setAssistantStatus("listening");
+        if (state === "processing") {
+          setIsProcessing(true);
+          setAssistantStatus("processing");
+        }
         if (state === "error") {
           setIsListening(false);
           setIsProcessing(false);
+          setAssistantStatus("error");
         }
       },
       onTranscript: (liveTranscript: string, isFinal: boolean) => {
@@ -136,6 +181,7 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
         toast.error(errMsg);
         setIsListening(false);
         setIsProcessing(false);
+        setAssistantStatus("error");
       },
       onEnd: () => {
         setIsListening(false);
@@ -148,25 +194,19 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     };
   }, []);
 
-  /**
-   * Central processor for spoken or written user instructions
-   */
   const processUserInput = useCallback(
     async (userInput: string) => {
       if (!userInput.trim()) return;
 
       const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      const userItem: MessageHistoryItem = {
-        id: "usr_" + Date.now(),
-        role: "user",
-        text: userInput,
-        time: timeStr,
-      };
-
-      setHistory((prev) => [...prev, userItem]);
+      setHistory((prev) => [
+        ...prev,
+        { id: "usr_" + Date.now(), role: "user", text: userInput, time: timeStr },
+      ]);
       setIsOpen(true);
       setError(null);
       setIsProcessing(true);
+      setAssistantStatus("retrieving_data");
 
       try {
         const resolved: ResolvedIntent = await intentResolver.resolve(userInput, {
@@ -174,12 +214,14 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           language,
           userRole: role || undefined,
           userId: user?.id,
-          userName: user?.full_name || user?.user_metadata?.full_name,
+          userName: user?.full_name || user?.user_metadata?.full_name || user?.name,
+          userEmail: user?.email,
+          userPhone: user?.phone || user?.phone_number,
+          userRegion: user?.region || user?.address,
           pendingAction: pendingActionRef.current,
         });
 
-        // Auto-detect Telugu script in user input so Telugu questions ALWAYS get Telugu answers & speech
-        const effectiveLang: "en" | "te" = /[\u0C00-\u0C7F]/.test(userInput) ? "te" : language;
+        const effectiveLang: "en" | "te" = resolved.effectiveLanguage || language;
         const spokenText = effectiveLang === "te" ? resolved.spokenResponseTe : resolved.spokenResponseEn;
         setLastResponse(spokenText);
 
@@ -194,48 +236,75 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           cardData: resolved.cardData,
         };
 
-        // Handle specific actions
         if (resolved.type === "control_stop") {
           speechSynthesisService.stop();
           setIsSpeaking(false);
+          setAssistantStatus("idle");
         } else if (resolved.type === "control_repeat") {
           speechSynthesisService.repeatLast();
         } else if (resolved.type === "control_language" && resolved.executedData?.targetLanguage) {
           setLanguage(resolved.executedData.targetLanguage);
           speechSynthesisService.speak(spokenText, resolved.executedData.targetLanguage);
-        } else if (resolved.type === "initiate_booking" && resolved.pendingAction) {
+          setAssistantStatus("success");
+        } else if (
+          (resolved.type === "initiate_booking" ||
+            resolved.type === "initiate_cancel_booking" ||
+            resolved.type === "initiate_place_order" ||
+            resolved.type === "initiate_status_update") &&
+          resolved.pendingAction
+        ) {
           setPendingAction(resolved.pendingAction);
+          setAssistantStatus("awaiting_confirmation");
           speechSynthesisService.speak(spokenText, effectiveLang);
           if (resolved.targetPath && location.pathname !== resolved.targetPath) {
             navigate(resolved.targetPath);
           }
-        } else if (resolved.type === "initiate_status_update" && resolved.pendingAction) {
-          setPendingAction(resolved.pendingAction);
+        } else if (resolved.type === "slot_fill_prompt") {
+          setAssistantStatus("awaiting_details");
           speechSynthesisService.speak(spokenText, effectiveLang);
+          if (resolved.targetPath && location.pathname !== resolved.targetPath) {
+            navigate(resolved.targetPath);
+          }
         } else if (resolved.type === "confirm_action" && pendingActionRef.current) {
-          // Execute confirmed consequential action
           const action = pendingActionRef.current;
           setPendingAction(null);
+          setAssistantStatus("executing");
+
           let result;
           if (action.actionType === "update_order_status") {
             result = await actionRegistry.executeOrderStatusUpdate(action);
+          } else if (action.actionType === "cancel_booking") {
+            result = await actionRegistry.executeCancelDroneBooking(action);
+          } else if (action.actionType === "place_order") {
+            result = await actionRegistry.executePlaceOrder(action);
           } else {
             result = await actionRegistry.executeDroneBooking(action);
           }
+
           const confirmText = effectiveLang === "te" ? result.messageTe : result.messageEn;
           assistantItem.text = confirmText;
+          if (result.cardType) assistantItem.cardType = result.cardType;
+          if (result.cardData) assistantItem.cardData = result.cardData;
           setLastResponse(confirmText);
+          setAssistantStatus(result.success ? "success" : "error");
           speechSynthesisService.speak(confirmText, effectiveLang);
         } else if (resolved.type === "cancel_action") {
           setPendingAction(null);
+          conversationState.clearFlow();
+          setAssistantStatus("idle");
           speechSynthesisService.speak(spokenText, effectiveLang);
+        } else if (resolved.type === "navigate_back") {
+          setAssistantStatus("success");
+          speechSynthesisService.speak(spokenText, effectiveLang);
+          navigate(-1);
         } else if (resolved.type === "navigate" && resolved.targetPath) {
+          setAssistantStatus("success");
           speechSynthesisService.speak(spokenText, effectiveLang);
           if (location.pathname !== resolved.targetPath) {
             navigate(resolved.targetPath);
           }
         } else {
-          // Standard response / read-only tool output
+          setAssistantStatus("idle");
           speechSynthesisService.speak(spokenText, effectiveLang);
         }
 
@@ -246,6 +315,8 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           language === "te"
             ? "సమాధానం ప్రాసెస్ చేయడంలో లోపం ఏర్పడింది. దయచేసి మళ్లీ ప్రయత్నించండి."
             : "Sorry, there was an issue processing your request. Please try again.";
+        setError(errMsg);
+        setAssistantStatus("error");
         toast.error(errMsg);
         speechSynthesisService.speak(errMsg, language);
       } finally {
@@ -255,7 +326,6 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     [location.pathname, language, user, role, navigate, setLanguage]
   );
 
-  // Keep ref pointed at the latest callback on every render
   useEffect(() => {
     processUserInputRef.current = processUserInput;
   }, [processUserInput]);
@@ -264,7 +334,7 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     setError(null);
     setTranscript("");
     setInterimTranscript("");
-    speechSynthesisService.stop(); // Stop talking while user speaks
+    speechSynthesisService.stop();
     const success = speechRecognitionService.start(language);
     if (!success) {
       setIsOpen(true);
@@ -273,14 +343,12 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
 
   const stopListening = useCallback(() => {
     speechRecognitionService.stop();
+    setAssistantStatus("idle");
   }, []);
 
-  const sendText = useCallback(
-    async (text: string) => {
-      await processUserInput(text);
-    },
-    [processUserInput]
-  );
+  const sendText = useCallback(async (text: string) => {
+    await processUserInput(text);
+  }, [processUserInput]);
 
   const confirmPendingAction = useCallback(async () => {
     if (!pendingAction) return;
@@ -289,8 +357,18 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
 
   const cancelPendingAction = useCallback(() => {
     setPendingAction(null);
-    const msg = language === "te" ? "బుకింగ్ రద్దు చేయబడింది." : "Booking proposal cancelled.";
+    conversationState.clearFlow();
+    setAssistantStatus("idle");
+    const msg = language === "te" ? "అభ్యర్థన రద్దు చేయబడింది." : "Action cancelled.";
     speechSynthesisService.speak(msg, language);
+    toast.info(msg);
+  }, [language]);
+
+  const cancelActiveFlow = useCallback(() => {
+    setPendingAction(null);
+    conversationState.clearFlow();
+    setAssistantStatus("idle");
+    const msg = language === "te" ? "ప్రస్తుత కమాండ్ రద్దు చేయబడింది." : "Active command cancelled.";
     toast.info(msg);
   }, [language]);
 
@@ -303,6 +381,7 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
   const stopSpeaking = useCallback(() => {
     speechSynthesisService.stop();
     setIsSpeaking(false);
+    setAssistantStatus("idle");
   }, []);
 
   const repeatLastResponse = useCallback(() => {
@@ -314,7 +393,25 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
   const clearHistory = useCallback(() => {
     setHistory([]);
     setPendingAction(null);
+    conversationState.reset();
+    setAssistantStatus("idle");
   }, []);
+
+  const startScreenCapture = useCallback(async () => {
+    try {
+      await screenCaptureService.start();
+      toast.success("Screen sharing enabled (you can stop anytime).");
+    } catch (err: any) {
+      toast.info(err?.message || "Screen sharing permission was declined.");
+    }
+  }, []);
+
+  const stopScreenCapture = useCallback(() => {
+    screenCaptureService.stop();
+    toast.info("Screen sharing stopped.");
+  }, []);
+
+  const hasActiveFlow = Boolean(conversationState.getActiveFlow() || pendingAction);
 
   return (
     <VoiceAssistantContext.Provider
@@ -325,22 +422,29 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
         isMuted,
         isOpen,
         isSupported,
+        assistantStatus,
+        hasActiveFlow,
         transcript,
         interimTranscript,
         lastResponse,
         pendingAction,
         history,
         error,
+        screenCaptureSupported,
+        screenCaptureState,
         startListening,
         stopListening,
         sendText,
         confirmPendingAction,
         cancelPendingAction,
+        cancelActiveFlow,
         toggleMute,
         stopSpeaking,
         repeatLastResponse,
         setIsOpen,
         clearHistory,
+        startScreenCapture,
+        stopScreenCapture,
       }}
     >
       {children}

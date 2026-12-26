@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Landmark, Search, ExternalLink, Shield, ShieldCheck, Leaf, BarChart3, Building } from "lucide-react";
 import { AgriLoader } from "@/components/ui/agri-loader";
 import { supabase } from "@/integrations/supabase/client";
+import { contextService } from "@/services/voice/ContextService";
 
 const categories = ["All", "Financial", "Insurance", "Organic", "Marketing", "Infrastructure"];
 
@@ -121,6 +122,16 @@ const GovtSchemes = () => {
       (active === "All" || s.category === active) &&
       s.title.toLowerCase().includes(search.toLowerCase())
   );
+
+  useEffect(() => {
+    contextService.setScreenData("govtSchemes", {
+      allRecords: schemes,
+      visibleRecords: filtered,
+      filters: { category: active },
+      searchQuery: search,
+      availableActions: ["search_schemes", "filter_category", "open_official_link"],
+    });
+  }, [schemes, filtered, active, search]);
 
   return (
     <div className="animate-fade-in">

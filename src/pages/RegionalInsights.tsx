@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { MapPin, Calendar } from "lucide-react";
 import { AgriLoader } from "@/components/ui/agri-loader";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
+import { contextService } from "@/services/voice/ContextService";
 
 const COLORS = [
   "hsl(142 71% 35%)",
@@ -125,6 +126,17 @@ const RegionalInsights = () => {
   const [loading, setLoading] = useState(true);
   const [topCrop, setTopCrop] = useState("");
   const [bestProfit, setBestProfit] = useState("");
+
+  useEffect(() => {
+    contextService.setScreenData("regionalInsights", {
+      region,
+      topCrop,
+      bestProfit,
+      sowingData,
+      profitData,
+      availableActions: ["switch_region", "compare_crop_profit"],
+    });
+  }, [region, topCrop, bestProfit, sowingData, profitData]);
 
   // Sync user profile region once available
   useEffect(() => {

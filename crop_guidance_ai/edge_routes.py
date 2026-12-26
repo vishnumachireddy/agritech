@@ -129,129 +129,63 @@ async def reverse_geocode(lat: float, lon: float) -> dict:
         "source": "coordinates_only"
     }
 
-class WeatherRequest(BaseModel):
-    region: Optional[str] = "Andhra Pradesh"
-    lat: Optional[float] = None
-    lon: Optional[float] = None
+async def fetch_open_meteo_live(lat: float, lon: float, geo_info: dict, region_label: Optional[str] = None) -> dict:
+    """Fetch REAL live weather from Open-Meteo (keyless). Never fabricates temperatures."""
+    url = (
+        f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+        "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m"
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"
+        "&timezone=auto&forecast_days=5"
+    )
+    async with httpx.AsyncClient(timeout=7.0) as client:
+        res = await client.get(url)
+        if res.status_code != 200:
+            raise RuntimeError(f"Open-Meteo HTTP {res.status_code}")
+        data = res.json()
 
-@weather_router.post("/api/weather")
-async def get_weather(req: WeatherRequest):
-    region_query = req.region.strip() if req.region else "Andhra Pradesh"
-    has_coords = req.lat is not None and req.lon is not None
-    now_iso = datetime.datetime.utcnow().isoformat()
-    
-    # 1. Check Redis Cache for Weather Response
-    weather_key = f"{round(req.lat, 2)}_{round(req.lon, 2)}" if has_coords else region_query.lower().replace(" ", "_")
-    cached_weather = await cache_service.get("weather", weather_key)
-    if cached_weather is not None:
-        return cached_weather
+    cur = data.get("current") or {}
+    if not isinstance(cur.get("temperature_2m"), (int, float)):
+        raise RuntimeError("Open-Meteo returned incomplete current weather data")
 
-    geo_info = {}
-    if has_coords:
-        geo_info = await reverse_geocode(req.lat, req.lon)
+    def wmo_label(code: int) -> str:
+        if code == 0: return "Clear sky"
+        if code == 1: return "Mainly clear"
+        if code == 2: return "Partly cloudy"
+        if code == 3: return "Overcast"
+        if code in (45, 48): return "Foggy"
+        if 51 <= code <= 55: return "Drizzle"
+        if 56 <= code <= 57: return "Freezing drizzle"
+        if 61 <= code <= 63: return "Rain"
+        if code == 65: return "Heavy rain"
+        if 66 <= code <= 67: return "Freezing rain"
+        if 71 <= code <= 75: return "Snowfall"
+        if 80 <= code <= 81: return "Rain showers"
+        if code == 82: return "Heavy rain showers"
+        if code >= 95: return "Thunderstorm"
+        return "Clear"
 
-    # Fetch from OpenWeatherMap
-    try:
-        async with httpx.AsyncClient(timeout=4.5) as client:
-            if has_coords:
-                cur_url = f"https://api.openweathermap.org/data/2.5/weather?lat={req.lat}&lon={req.lon}&appid={WEATHER_API_KEY}&units=metric"
-                fore_url = f"https://api.openweathermap.org/data/2.5/forecast?lat={req.lat}&lon={req.lon}&appid={WEATHER_API_KEY}&units=metric"
-            else:
-                cur_url = f"https://api.openweathermap.org/data/2.5/weather?q={region_query}&appid={WEATHER_API_KEY}&units=metric"
-                fore_url = f"https://api.openweathermap.org/data/2.5/forecast?q={region_query}&appid={WEATHER_API_KEY}&units=metric"
-                
-            current_res = await client.get(cur_url)
-            forecast_res = await client.get(fore_url)
-            
-            if current_res.status_code == 200 and forecast_res.status_code == 200:
-                current_data = current_res.json()
-                forecast_data = forecast_res.json()
-                
-                name = geo_info.get("formatted_location") or current_data.get("name", region_query)
-                country = geo_info.get("country") or current_data.get("sys", {}).get("country", "IN")
-                latitude = current_data.get("coord", {}).get("lat", req.lat or 15.8281)
-                longitude = current_data.get("coord", {}).get("lon", req.lon or 78.0373)
-                current_condition = current_data.get("weather", [{}])[0]
-                
-                daily_forecasts = {}
-                for item in forecast_data.get("list", []):
-                    date = item.get("dt_txt", "").split(' ')[0]
-                    if not date:
-                        continue
-                    precipitation = item.get("rain", {}).get("3h", 0)
-                    wind_speed_kmh = item.get("wind", {}).get("speed", 3.0) * 3.6
-                    
-                    if date not in daily_forecasts:
-                        daily_forecasts[date] = {
-                            "date": date,
-                            "temp_max": item["main"]["temp_max"],
-                            "temp_min": item["main"]["temp_min"],
-                            "precipitation": precipitation,
-                            "wind_speed_max": round(wind_speed_kmh, 1),
-                            "weather_code": owm_to_meteo_code(item.get("weather", [{}])[0].get("id", 800)),
-                            "condition": item.get("weather", [{}])[0].get("main", "Clear")
-                        }
-                    else:
-                        day = daily_forecasts[date]
-                        day["temp_max"] = max(day["temp_max"], item["main"]["temp_max"])
-                        day["temp_min"] = min(day["temp_min"], item["main"]["temp_min"])
-                        day["precipitation"] += precipitation
-                        day["wind_speed_max"] = max(day["wind_speed_max"], round(wind_speed_kmh, 1))
-                        
-                forecast = list(daily_forecasts.values())[:5]
-                
-                return {
-                    "location": {
-                        "name": name,
-                        "formatted_location": name,
-                        "village": geo_info.get("village"),
-                        "city": geo_info.get("city") or current_data.get("name"),
-                        "mandal": geo_info.get("mandal"),
-                        "district": geo_info.get("district"),
-                        "state": geo_info.get("state"),
-                        "country": country,
-                        "latitude": latitude,
-                        "longitude": longitude,
-                        "detection_mode": "exact_gps" if has_coords else "manual",
-                        "verified": geo_info.get("verified", False) if has_coords else False,
-                        "updated_at": now_iso
-                    },
-                    "current": {
-                        "temperature": round(current_data["main"]["temp"], 1),
-                        "humidity": current_data["main"]["humidity"],
-                        "wind_speed": round(current_data["wind"]["speed"] * 3.6, 1),
-                        "feels_like": round(current_data["main"]["feels_like"], 1),
-                        "weather_code": owm_to_meteo_code(current_condition.get("id", 800)),
-                        "condition": current_condition.get("main", "Clear"),
-                    },
-                    "forecast": forecast,
-                }
-                await cache_service.set("weather", weather_key, weather_payload, ttl_seconds=600)
-                return weather_payload
-    except Exception as e:
-        print(f"OpenWeather fetch exception: {e}")
-
-    # Fallback to realistic agro-climatic data
-    today = datetime.date.today()
-    fallback_forecast = []
-    base_temps = [31, 32, 30, 29, 31]
-    conditions = ["Clear", "Sunny", "Partly Cloudy", "Passing Clouds", "Clear"]
-    codes = [0, 1, 2, 3, 0]
-    
-    for i in range(5):
-        day_date = (today + datetime.timedelta(days=i+1)).isoformat()
-        fallback_forecast.append({
-            "date": day_date,
-            "temp_max": base_temps[i],
-            "temp_min": base_temps[i] - 9,
-            "precipitation": 0.0 if i % 2 == 0 else 0.5,
-            "wind_speed_max": 14.5 + i,
-            "weather_code": codes[i],
-            "condition": conditions[i]
+    daily = data.get("daily") or {}
+    times = daily.get("time") or []
+    forecast = []
+    for idx, date_str in enumerate(times[:5]):
+        d_code = int((daily.get("weather_code") or [0])[idx] if idx < len(daily.get("weather_code") or []) else 0)
+        forecast.append({
+            "date": date_str,
+            "temp_max": round(float((daily.get("temperature_2m_max") or [0])[idx]), 1),
+            "temp_min": round(float((daily.get("temperature_2m_min") or [0])[idx]), 1),
+            "precipitation": round(float((daily.get("precipitation_sum") or [0])[idx]), 1),
+            "wind_speed_max": round(float((daily.get("wind_speed_10m_max") or [0])[idx]), 1),
+            "weather_code": d_code,
+            "condition": wmo_label(d_code),
         })
 
-    loc_name = geo_info.get("formatted_location") or region_query
-    fallback_payload = {
+    code = int(cur.get("weather_code", 0))
+    fetched_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    observed_at = cur.get("time") or fetched_iso
+    tz_name = data.get("timezone") or "auto"
+    loc_name = geo_info.get("formatted_location") or region_label or f"{lat:.4f}, {lon:.4f}"
+
+    return {
         "location": {
             "name": loc_name,
             "formatted_location": loc_name,
@@ -260,25 +194,280 @@ async def get_weather(req: WeatherRequest):
             "mandal": geo_info.get("mandal"),
             "district": geo_info.get("district"),
             "state": geo_info.get("state"),
-            "country": "IN",
-            "latitude": req.lat or 15.8281,
-            "longitude": req.lon or 78.0373,
-            "detection_mode": "exact_gps" if has_coords else "manual",
-            "verified": geo_info.get("verified", False) if has_coords else False,
-            "updated_at": now_iso
+            "country": geo_info.get("country") or "IN",
+            "latitude": lat,
+            "longitude": lon,
+            "detection_mode": "exact_gps" if geo_info.get("verified") else "manual",
+            "verified": bool(geo_info.get("verified")),
+            "updated_at": fetched_iso,
+            "timezone": tz_name,
         },
         "current": {
-            "temperature": 29.5,
-            "humidity": 62,
-            "wind_speed": 12.8,
-            "feels_like": 31.0,
-            "weather_code": 1,
-            "condition": "Sunny",
+            "temperature": round(float(cur["temperature_2m"]), 1),
+            "humidity": round(float(cur.get("relative_humidity_2m", 0))),
+            "wind_speed": round(float(cur.get("wind_speed_10m", 0)), 1),
+            "feels_like": round(float(cur.get("apparent_temperature", cur["temperature_2m"])), 1),
+            "precipitation": round(float(cur.get("precipitation", 0)), 1),
+            "weather_code": code,
+            "condition": wmo_label(code),
+            "observed_at": observed_at,
         },
-        "forecast": fallback_forecast,
+        "forecast": forecast,
+        "source": "open-meteo",
+        "observed_at": observed_at,
+        "fetched_at": fetched_iso,
+        "cached": False,
     }
-    await cache_service.set("weather", weather_key, fallback_payload, ttl_seconds=120)
-    return fallback_payload
+
+
+async def geocode_region_open_meteo(query: str) -> Optional[dict]:
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        res = await client.get(
+            "https://geocoding-api.open-meteo.com/v1/search",
+            params={"name": query, "count": 1, "language": "en", "format": "json"},
+        )
+        if res.status_code != 200:
+            return None
+        items = (res.json() or {}).get("results") or []
+        if not items:
+            return None
+        first = items[0]
+        parts = [p for p in [first.get("name"), first.get("admin1")] if p]
+        formatted = ", ".join(parts) or first.get("name")
+        return {
+            "lat": first["latitude"],
+            "lon": first["longitude"],
+            "geo_info": {
+                "village": None,
+                "city": first.get("name"),
+                "mandal": None,
+                "district": first.get("admin2"),
+                "state": first.get("admin1"),
+                "country": first.get("country_code", "IN"),
+                "formatted_location": formatted,
+                "verified": True,
+                "source": "open_meteo_geocoded",
+            },
+        }
+
+
+class WeatherRequest(BaseModel):
+    region: Optional[str] = None
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    force_refresh: Optional[bool] = False
+
+
+@weather_router.post("/api/weather")
+async def get_weather(req: WeatherRequest):
+    region_query = req.region.strip() if req.region else ""
+    has_coords = req.lat is not None and req.lon is not None
+    if not has_coords and not region_query:
+        raise HTTPException(
+            status_code=400,
+            detail="Either coordinates (lat, lon) or a non-empty region/city name is required. Location is never silently defaulted.",
+        )
+
+    fetched_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    weather_key = f"{round(req.lat, 3)}_{round(req.lon, 3)}" if has_coords else f"q_{region_query.lower().replace(' ', '_')}"
+
+    if not req.force_refresh:
+        cached_weather = await cache_service.get("weather", weather_key)
+        if cached_weather is not None:
+            return {**cached_weather, "cached": True}
+
+    geo_info = {}
+    lat = req.lat
+    lon = req.lon
+    if has_coords:
+        geo_info = await reverse_geocode(req.lat, req.lon)
+    else:
+        resolved = await geocode_region_open_meteo(region_query)
+        if resolved:
+            lat = resolved["lat"]
+            lon = resolved["lon"]
+            geo_info = resolved["geo_info"]
+
+    # 1. Try OpenWeatherMap when WEATHER_API_KEY is configured
+    if WEATHER_API_KEY:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                if has_coords or (lat is not None and lon is not None):
+                    cur_url = f"https://api.openweathermap.org/data/2.5/weather?lat={lat}&lon={lon}&appid={WEATHER_API_KEY}&units=metric"
+                    fore_url = f"https://api.openweathermap.org/data/2.5/forecast?lat={lat}&lon={lon}&appid={WEATHER_API_KEY}&units=metric"
+                else:
+                    cur_url = f"https://api.openweathermap.org/data/2.5/weather?q={region_query}&appid={WEATHER_API_KEY}&units=metric"
+                    fore_url = f"https://api.openweathermap.org/data/2.5/forecast?q={region_query}&appid={WEATHER_API_KEY}&units=metric"
+
+                current_res, forecast_res = await asyncio.gather(
+                    client.get(cur_url), client.get(fore_url)
+                )
+
+                if current_res.status_code == 200 and forecast_res.status_code == 200:
+                    current_data = current_res.json()
+                    forecast_data = forecast_res.json()
+
+                    name = geo_info.get("formatted_location") or current_data.get("name") or region_query
+                    country = geo_info.get("country") or current_data.get("sys", {}).get("country", "IN")
+                    latitude = current_data.get("coord", {}).get("lat", lat)
+                    longitude = current_data.get("coord", {}).get("lon", lon)
+                    current_condition = (current_data.get("weather") or [{}])[0]
+                    obs_epoch = current_data.get("dt")
+                    observed_at = (
+                        datetime.datetime.fromtimestamp(obs_epoch, tz=datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+                        if isinstance(obs_epoch, (int, float))
+                        else fetched_iso
+                    )
+
+                    daily_forecasts = {}
+                    for item in forecast_data.get("list", []):
+                        date = item.get("dt_txt", "").split(" ")[0]
+                        if not date:
+                            continue
+                        precipitation = item.get("rain", {}).get("3h", 0)
+                        wind_speed_kmh = item.get("wind", {}).get("speed", 0) * 3.6
+                        w0 = (item.get("weather") or [{}])[0]
+
+                        if date not in daily_forecasts:
+                            daily_forecasts[date] = {
+                                "date": date,
+                                "temp_max": round(float(item["main"]["temp_max"]), 1),
+                                "temp_min": round(float(item["main"]["temp_min"]), 1),
+                                "precipitation": round(float(precipitation), 1),
+                                "wind_speed_max": round(float(wind_speed_kmh), 1),
+                                "weather_code": owm_to_meteo_code(w0.get("id", 800)),
+                                "condition": w0.get("main", "Clear"),
+                            }
+                        else:
+                            day = daily_forecasts[date]
+                            day["temp_max"] = round(max(day["temp_max"], float(item["main"]["temp_max"])), 1)
+                            day["temp_min"] = round(min(day["temp_min"], float(item["main"]["temp_min"])), 1)
+                            day["precipitation"] = round(day["precipitation"] + float(precipitation), 1)
+                            day["wind_speed_max"] = round(max(day["wind_speed_max"], float(wind_speed_kmh)), 1)
+
+                    weather_payload = {
+                        "location": {
+                            "name": name,
+                            "formatted_location": name,
+                            "village": geo_info.get("village"),
+                            "city": geo_info.get("city") or current_data.get("name"),
+                            "mandal": geo_info.get("mandal"),
+                            "district": geo_info.get("district"),
+                            "state": geo_info.get("state"),
+                            "country": country,
+                            "latitude": latitude,
+                            "longitude": longitude,
+                            "detection_mode": "exact_gps" if has_coords else "manual",
+                            "verified": bool(geo_info.get("verified")) if has_coords else bool(geo_info.get("verified")),
+                            "updated_at": fetched_iso,
+                        },
+                        "current": {
+                            "temperature": round(float(current_data["main"]["temp"]), 1),
+                            "humidity": current_data["main"]["humidity"],
+                            "wind_speed": round(float(current_data["wind"]["speed"]) * 3.6, 1),
+                            "feels_like": round(float(current_data["main"]["feels_like"]), 1),
+                            "precipitation": round(float((current_data.get("rain") or {}).get("1h", 0)), 1),
+                            "weather_code": owm_to_meteo_code(current_condition.get("id", 800)),
+                            "condition": current_condition.get("main", "Clear"),
+                            "observed_at": observed_at,
+                        },
+                        "forecast": list(daily_forecasts.values())[:5],
+                        "source": "openweathermap",
+                        "observed_at": observed_at,
+                        "fetched_at": fetched_iso,
+                        "cached": False,
+                    }
+                    await cache_service.set("weather", weather_key, weather_payload, ttl_seconds=300)
+                    return weather_payload
+        except Exception as e:
+            print(f"OpenWeather fetch exception: {e}")
+
+    # 2. Live keyless Open-Meteo fallback (real data, never fabricated!)
+    if lat is not None and lon is not None:
+        try:
+            om_payload = await fetch_open_meteo_live(lat, lon, geo_info, region_query or None)
+            if not has_coords:
+                om_payload["location"]["detection_mode"] = "manual"
+            await cache_service.set("weather", weather_key, om_payload, ttl_seconds=300)
+            return om_payload
+        except Exception as e:
+            print(f"Open-Meteo backend fetch exception: {e}")
+
+    # 3. Honest failure — never fabricate fake 29.5°C / 31°C weather!
+    raise HTTPException(
+        status_code=503,
+        detail="Live weather data could not be retrieved from OpenWeatherMap or Open-Meteo. Please check connectivity and try again.",
+    )
+
+
+@weather_router.post("/api/weather/compare")
+async def compare_weather_sources(req: WeatherRequest):
+    """Compare raw unadjusted live weather readings from Open-Meteo and OpenWeatherMap."""
+    if req.lat is None or req.lon is None:
+        if not req.region or not req.region.strip():
+            raise HTTPException(status_code=400, detail="Coordinates or region name required for weather comparison.")
+        resolved = await geocode_region_open_meteo(req.region.strip())
+        if not resolved:
+            raise HTTPException(status_code=404, detail=f"Could not locate '{req.region}'.")
+        lat, lon = resolved["lat"], resolved["lon"]
+        geo_info = resolved["geo_info"]
+    else:
+        lat, lon = req.lat, req.lon
+        geo_info = await reverse_geocode(lat, lon)
+
+    sources = []
+    try:
+        om = await fetch_open_meteo_live(lat, lon, geo_info, req.region)
+        sources.append({
+            "provider": "Open-Meteo",
+            "temperature": om["current"]["temperature"],
+            "humidity": om["current"]["humidity"],
+            "wind_speed": om["current"]["wind_speed"],
+            "condition": om["current"]["condition"],
+            "observed_at": om["observed_at"],
+            "fetched_at": om["fetched_at"],
+        })
+    except Exception as e:
+        sources.append({"provider": "Open-Meteo", "error": str(e)})
+
+    if WEATHER_API_KEY:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                r = await client.get(
+                    f"https://api.openweathermap.org/data/2.5/weather?lat={lat}&lon={lon}&appid={WEATHER_API_KEY}&units=metric"
+                )
+                if r.status_code == 200:
+                    d = r.json()
+                    obs_epoch = d.get("dt")
+                    obs_iso = (
+                        datetime.datetime.fromtimestamp(obs_epoch, tz=datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+                        if isinstance(obs_epoch, (int, float))
+                        else datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+                    )
+                    sources.append({
+                        "provider": "OpenWeatherMap",
+                        "temperature": round(float(d["main"]["temp"]), 1),
+                        "humidity": d["main"]["humidity"],
+                        "wind_speed": round(float(d["wind"]["speed"]) * 3.6, 1),
+                        "condition": (d.get("weather") or [{}])[0].get("main", "Clear"),
+                        "observed_at": obs_iso,
+                        "fetched_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+                    })
+                else:
+                    sources.append({"provider": "OpenWeatherMap", "error": f"HTTP {r.status_code}"})
+        except Exception as e:
+            sources.append({"provider": "OpenWeatherMap", "error": str(e)})
+    else:
+        sources.append({"provider": "OpenWeatherMap", "unavailable": True, "note": "WEATHER_API_KEY not configured on backend."})
+
+    temps = [s["temperature"] for s in sources if isinstance(s.get("temperature"), (int, float))]
+    delta = round(max(temps) - min(temps), 1) if len(temps) >= 2 else None
+    return {
+        "location": geo_info.get("formatted_location") or f"{lat:.4f}, {lon:.4f}",
+        "coordinates": {"lat": lat, "lon": lon},
+        "sources": sources,
+        "temperature_difference_c": delta,
+    }
 
 class WeatherAlertEmailRequest(BaseModel):
     email: str
@@ -721,6 +910,79 @@ async def fertilizer_chat(req: FertilizerChatRequest):
                 print(f"Fertilizer chat exception with {model_name}: {e}")
             
     return {"reply": "For balanced crop nutrition, apply NPK in a 4:2:1 ratio. Combine Urea with bio-fertilizers like Azospirillum and organic farmyard manure for best soil health."}
+
+
+class VoiceAssistRequest(BaseModel):
+    question: str
+    language: str = "en"
+    screen_context: Optional[str] = ""
+    current_path: Optional[str] = ""
+    conversation_history: Optional[list] = None
+
+
+@weather_router.post("/api/voice/assist")
+async def voice_assist(req: VoiceAssistRequest):
+    """
+    Grounded multilingual (Telugu / English / Tenglish) voice assistant endpoint.
+    Strictly uses provided live screen_context; never fabricates numbers, records, or bookings.
+    """
+    groq_api = os.getenv("GROQ_API_KEY")
+    if not groq_api:
+        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured on the backend.")
+
+    lang = "te" if req.language == "te" else "en"
+    lang_instruction = (
+        "Respond naturally in clear spoken Telugu (not literal word-for-word translation). "
+        "Keep English product/technical names only where natural."
+        if lang == "te"
+        else "Respond naturally in concise spoken English (under 75 words unless the user asks for a full list)."
+    )
+
+    system_prompt = (
+        "You are AgroSmart AI's voice assistant inside a live farming web application.\n"
+        f"{lang_instruction}\n"
+        "STRICT GROUNDING RULES:\n"
+        "- Only cite crops, prices, drones, bookings, rejection reasons, orders, weather values, "
+        "and scan diagnoses that appear in LIVE SCREEN CONTEXT below.\n"
+        "- Never invent, estimate, or alter temperatures, prices, confidence scores, IDs, or rejection reasons.\n"
+        "- If requested live data is missing from LIVE SCREEN CONTEXT, honestly state that it could not be retrieved.\n"
+        "- Never claim you submitted a booking, placed an order, or cancelled a record — mutations only happen through confirmed actions."
+    )
+
+    messages = [{"role": "system", "content": system_prompt}]
+    if isinstance(req.conversation_history, list):
+        for turn in req.conversation_history[-6:]:
+            if isinstance(turn, dict) and turn.get("role") in ("user", "assistant") and turn.get("text"):
+                messages.append({"role": turn["role"], "content": str(turn["text"])[:400]})
+
+    context_block = (req.screen_context or "").strip()[:3500]
+    user_content = (
+        f"CURRENT ROUTE: {req.current_path or 'unknown'}\n"
+        f"LIVE SCREEN CONTEXT:\n{context_block or '(No live context captured)'}\n\n"
+        f"USER QUESTION: {req.question.strip()[:600]}"
+    )
+    messages.append({"role": "user", "content": user_content})
+
+    client = Groq(api_key=groq_api)
+    candidate_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    async with GROQ_SEMAPHORE:
+        for model_name in candidate_models:
+            try:
+                def do_voice_chat():
+                    return client.chat.completions.create(
+                        messages=messages,
+                        model=model_name,
+                        max_tokens=400,
+                        temperature=0.2,
+                    )
+                resp = await asyncio.to_thread(do_voice_chat)
+                answer = (resp.choices[0].message.content or "").strip()
+                if answer:
+                    return {"reply": answer, "language": lang, "model": model_name, "grounded": bool(context_block)}
+            except Exception as e:
+                print(f"Voice assist exception with {model_name}: {e}")
+
+    raise HTTPException(status_code=503, detail="AI voice assistant provider is temporarily unavailable.")
 
 class CropDiseaseRequest(BaseModel):
     imageBase64: str

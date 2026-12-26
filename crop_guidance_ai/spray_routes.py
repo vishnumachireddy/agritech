@@ -94,6 +94,7 @@ class CreateBookingRequest(BaseModel):
     farmer_id: Optional[str] = "farmer-demo-1"
     farmer_name: Optional[str] = "Farmer"
     farmer_email: Optional[str] = ""
+    client_request_id: Optional[str] = None
 
 class UpdateStatusRequest(BaseModel):
     status: str  # ACCEPTED | REJECTED | SCHEDULED | IN_PROGRESS | COMPLETED | CANCELLED
@@ -199,6 +200,42 @@ async def create_spray_booking(req: CreateBookingRequest):
     # Authoritative date validation (Asia/Kolkata timezone)
     validated_booking_date = validate_booking_date(req.booking_date)
 
+    # Duplicate / idempotency guard (prevents double bookings from voice retries or double-taps)
+    req_farmer_id = req.farmer_id or "farmer-demo-1"
+    if req.client_request_id:
+        existing_dup = None
+        try:
+            existing_dup = await drone_bookings_collection.find_one(
+                {"client_request_id": req.client_request_id}, {"_id": 0}
+            )
+        except Exception:
+            existing_dup = None
+        if not existing_dup:
+            existing_dup = next(
+                (b for b in IN_MEMORY_BOOKINGS if b.get("client_request_id") == req.client_request_id),
+                None,
+            )
+        if existing_dup:
+            return {**existing_dup, "duplicate_prevented": True}
+
+    now_dt = datetime.utcnow()
+    for b in IN_MEMORY_BOOKINGS:
+        if (
+            b.get("farmer_id") == req_farmer_id
+            and b.get("provider_id") == req.provider_id
+            and str(b.get("crop", "")).strip().lower() == req.crop.strip().lower()
+            and float(b.get("field_area", 0)) == float(req.field_area)
+            and b.get("booking_date") == validated_booking_date
+            and b.get("preferred_time") == req.preferred_time
+            and b.get("status") == "PENDING"
+        ):
+            try:
+                created_dt = datetime.fromisoformat(str(b.get("created_at", "")).replace("Z", ""))
+                if (now_dt - created_dt).total_seconds() < 60:
+                    return {**b, "duplicate_prevented": True}
+            except Exception:
+                pass
+
     # Fetch authoritative rate from provider record
     provider = None
     try:
@@ -238,6 +275,7 @@ async def create_spray_booking(req: CreateBookingRequest):
         "provider_rate": rate_per_acre,
         "estimated_cost": calculated_cost,
         "status": "PENDING",
+        "client_request_id": req.client_request_id,
         "created_at": datetime.utcnow().isoformat(),
         "updated_at": datetime.utcnow().isoformat()
     }
@@ -341,10 +379,14 @@ async def update_booking_status(booking_id: str, req: UpdateStatusRequest):
         update_fields["completion_time"] = now_ist
     elif new_status == "CANCELLED":
         update_fields["cancelled_at"] = now_ist
+        if req.notes:
+            update_fields["cancellation_reason"] = req.notes.strip()
     elif new_status == "ACCEPTED":
         update_fields["accepted_at"] = now_ist
     elif new_status == "REJECTED":
         update_fields["rejected_at"] = now_ist
+        if req.notes:
+            update_fields["rejection_reason"] = req.notes.strip()
 
     try:
         await drone_bookings_collection.update_many(

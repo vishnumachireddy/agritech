@@ -14,6 +14,7 @@ import { Plus, MapPin, Calendar, Package, CheckCircle2, Truck, Box, Clock, Edit3
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Progress } from "@/components/ui/progress";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 interface BulkOrder {
   id: string;
@@ -86,6 +87,18 @@ const BulkOrders = () => {
   const [region, setRegion] = useState("");
   const [deliveryStart, setDeliveryStart] = useState("");
   const [deliveryEnd, setDeliveryEnd] = useState("");
+
+  useEffect(() => {
+    contextService.setScreenData("bulkOrders", {
+      activeTab,
+      allRecords: activeTab === "contracts" ? orders : farmerListings,
+      visibleRecords: activeTab === "contracts" ? orders : farmerListings,
+      contracts: orders,
+      farmerListings,
+      selectedItem: selectedFarmerListing || editingOrder || null,
+      availableActions: ["create_bulk_order", "check_bulk_progress", "order_from_listing"],
+    });
+  }, [activeTab, orders, farmerListings, selectedFarmerListing, editingOrder]);
 
   /**
    * Exact progress calculation:

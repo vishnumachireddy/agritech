@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 interface OrderRow {
   id: string;
@@ -27,51 +28,51 @@ const MyOrders = () => {
   const fetchOrders = async () => {
     if (!user) return;
     try {
-      const res = await fetch(`${API_BASE}/orders?consumer_id=${user.id}`);
+      const res = await fetch(`${API_BASE}/orders?consumer_id=${encodeURIComponent(user.id)}`);
       let data: any[] = [];
       if (res.ok) {
-        data = await res.json();
-      }
-
-      if (!Array.isArray(data) || data.length === 0) {
-        // Fallback fetch all orders
-        const allRes = await fetch(`${API_BASE}/orders`);
-        if (allRes.ok) {
-          data = await allRes.json();
-        }
-      }
-
-      if (!Array.isArray(data) || data.length === 0) {
-        data = [
-          {
-            id: "ord-801",
-            crop_name: "Organic Sona Masoori Rice",
-            quantity: 50,
-            total_price: 2750,
-            status: "accepted",
-            created_at: new Date().toISOString(),
-            farmer_name: "Verified Producer"
-          }
-        ];
+        const raw = await res.json();
+        data = Array.isArray(raw)
+          ? raw.filter((o: any) => o.consumer_id === user.id || o.customer_id === user.id)
+          : [];
       }
 
       setOrders(
         data.map((o) => ({
-          id: o.id || "ord-801",
-          crop_name: o.crop_name || "Organic Crop",
-          quantity: o.quantity || 50,
-          total_price: o.total_price || 2500,
+          id: o.id,
+          crop_name: o.crop_name || "Unnamed Crop",
+          quantity: o.quantity ?? 0,
+          total_price: o.total_price ?? 0,
           status: o.status || "pending",
-          created_at: o.created_at || new Date().toISOString(),
-          farmer_name: o.farmer_name || "Verified Producer",
+          created_at: o.created_at || "",
+          farmer_name: o.farmer_name || "Producer",
         }))
       );
     } catch (err) {
       console.error("fetchOrders error in MyOrders:", err);
+      toast.error("Could not load your orders.");
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const rejectedRecords = orders.filter((o) =>
+      ["rejected", "cancelled"].includes(String(o.status || "").toLowerCase())
+    );
+    contextService.setScreenData("myOrders", {
+      allRecords: orders,
+      visibleRecords: orders,
+      rejectedRecords,
+      availableActions: ["track_order", "view_order_details"],
+    });
+  }, [orders]);
+
+  useEffect(() => {
+    const onVoiceRefresh = () => fetchOrders();
+    window.addEventListener("agrosmart_voice_refresh", onVoiceRefresh);
+    return () => window.removeEventListener("agrosmart_voice_refresh", onVoiceRefresh);
+  }, [user]);
 
   useEffect(() => {
     fetchOrders();

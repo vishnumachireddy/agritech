@@ -10,6 +10,7 @@ import { CheckCircle, Circle, Package, Truck, Box, ShoppingCart, MapPin, Phone, 
 import { toast } from "sonner";
 import LiveTrackingMap from "@/components/LiveTrackingMap";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 const STEPS = [
   { key: "pending", label: "Order Placed", icon: ShoppingCart },
@@ -39,6 +40,17 @@ const OrderTracking = () => {
   const [loading, setLoading] = useState(true);
   const [tracking, setTracking] = useState<{ current_latitude: number; current_longitude: number } | null>(null);
   const [consumerLocation, setConsumerLocation] = useState<{ lat: number; lng: number } | null>(null);
+
+  useEffect(() => {
+    if (!order) return;
+    contextService.setScreenData("orderTracking", {
+      selectedItem: order,
+      allRecords: [order],
+      visibleRecords: [order],
+      tracking,
+      availableActions: ["read_delivery_status", "track_order"],
+    });
+  }, [order, tracking]);
 
   // Get consumer location
   useEffect(() => {

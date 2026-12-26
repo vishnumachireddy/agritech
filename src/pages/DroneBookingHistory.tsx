@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
   Phone,
   Plane,
   Plus,
+  RefreshCw,
   Search,
   Wrench,
   XCircle,
@@ -34,6 +36,8 @@ export interface SprayBooking {
   preferred_time: string;
   field_location: string;
   additional_notes?: string;
+  rejection_reason?: string;
+  cancellation_reason?: string;
   provider_id: string;
   provider_name: string;
   provider_phone: string;
@@ -107,20 +111,24 @@ const DroneBookingHistory = () => {
   const { user } = useAuth();
   const [bookings, setBookings] = useState<SprayBooking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const fetchBookings = async () => {
+    setApiError(null);
     try {
       const farmerId = user?.id || "farmer-demo-1";
       const res = await fetch(`${API_BASE}/drone-bookings?farmer_id=${farmerId}`);
-      if (res.ok) {
-        const list = await res.json();
-        setBookings(Array.isArray(list) ? list : []);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
-    } catch (err) {
+      const list = await res.json();
+      setBookings(Array.isArray(list) ? list : []);
+    } catch (err: any) {
       console.error("Failed to fetch booking history:", err);
+      setApiError(err?.message || "Could not load booking history.");
       toast.error("Could not load booking history");
     } finally {
       setLoading(false);
@@ -132,8 +140,13 @@ const DroneBookingHistory = () => {
     const handleDbChange = (event: any) => {
       if (event?.detail?.table === "drone_bookings") fetchBookings();
     };
+    const handleVoiceRefresh = () => fetchBookings();
     window.addEventListener("supabase_db_change", handleDbChange);
-    return () => window.removeEventListener("supabase_db_change", handleDbChange);
+    window.addEventListener("agrosmart_voice_refresh", handleVoiceRefresh);
+    return () => {
+      window.removeEventListener("supabase_db_change", handleDbChange);
+      window.removeEventListener("agrosmart_voice_refresh", handleVoiceRefresh);
+    };
   }, [user]);
 
   const counts = useMemo(() => {
@@ -148,13 +161,6 @@ const DroneBookingHistory = () => {
     return { pendingCount, activeCount, completedCount, rejectedCount };
   }, [bookings]);
 
-  useEffect(() => {
-    contextService.setScreenData("droneBookingHistory", {
-      bookings,
-      ...counts,
-    });
-  }, [bookings, counts]);
-
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return bookings.filter((b) => {
@@ -166,10 +172,28 @@ const DroneBookingHistory = () => {
         b.crop?.toLowerCase().includes(q) ||
         b.provider_name?.toLowerCase().includes(q) ||
         b.spray_type?.toLowerCase().includes(q) ||
-        b.field_location?.toLowerCase().includes(q)
+        b.field_location?.toLowerCase().includes(q) ||
+        b.rejection_reason?.toLowerCase().includes(q)
       );
     });
   }, [bookings, statusFilter, searchQuery]);
+
+  useEffect(() => {
+    const rejectedRecords = bookings.filter((b) =>
+      ["REJECTED", "CANCELLED"].includes(String(b.status || "").toUpperCase())
+    );
+    contextService.setScreenData("droneBookingHistory", {
+      bookings,
+      allRecords: bookings,
+      visibleRecords: filtered,
+      rejectedRecords,
+      filters: { status: statusFilter },
+      searchQuery,
+      availableActions: ["filter_status", "search_bookings", "cancel_pending_booking", "new_booking"],
+      apiError,
+      ...counts,
+    });
+  }, [bookings, filtered, statusFilter, searchQuery, counts, apiError]);
 
   const handleCancelBooking = async (bookingId: string) => {
     setCancellingId(bookingId);
@@ -225,6 +249,18 @@ const DroneBookingHistory = () => {
           </Link>
         </Button>
       </div>
+
+      {/* API Error banner */}
+      {apiError && (
+        <div className="p-4 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" /> Could not load bookings: {apiError}
+          </span>
+          <Button size="sm" variant="outline" onClick={fetchBookings} className="self-start sm:self-auto shrink-0 gap-1.5 border-destructive/40 text-destructive">
+            <RefreshCw className="w-3.5 h-3.5" /> Retry
+          </Button>
+        </div>
+      )}
 
       {/* Full-width summary KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -337,6 +373,18 @@ const DroneBookingHistory = () => {
                     <span className="truncate">{b.field_location}</span>
                   </p>
                 </div>
+
+                {b.rejection_reason && (
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2.5 leading-relaxed">
+                    <strong>Rejection reason:</strong> {b.rejection_reason}
+                  </p>
+                )}
+
+                {b.cancellation_reason && (
+                  <p className="text-xs text-muted-foreground bg-muted border border-border rounded-lg p-2.5 leading-relaxed">
+                    <strong>Cancellation reason:</strong> {b.cancellation_reason}
+                  </p>
+                )}
 
                 {b.additional_notes && (
                   <p className="text-xs text-muted-foreground bg-background border border-border rounded-lg p-2.5 leading-relaxed">

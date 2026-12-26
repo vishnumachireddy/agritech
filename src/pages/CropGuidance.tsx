@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { BookOpen, Sprout, TestTube, Coins, TrendingUp, MessageSquare, Send, Lightbulb, CheckCircle, AlertTriangle } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { locationData } from "@/data/locationData";
 import { API_BASE as GLOBAL_API_BASE } from "@/config";
 import { useLanguage } from "@/hooks/useLanguage";
+import { contextService } from "@/services/voice/ContextService";
 
 const API_BASE = `${GLOBAL_API_BASE}/crop-guidance`;
 
@@ -169,6 +170,15 @@ const TabRecommendation = () => {
     nitrogen: 37.5, phosphorus: 37.5, potassium: 37.5,
     temperature: 27.5, humidity: 65, rainfall: 125
   });
+
+  useEffect(() => {
+    contextService.setScreenData("cropGuidance", {
+      activeTab: "recommendation",
+      form,
+      result,
+      availableActions: ["generate_crop_recommendation", "run_soil_analysis", "estimate_profit"],
+    });
+  }, [form, result]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

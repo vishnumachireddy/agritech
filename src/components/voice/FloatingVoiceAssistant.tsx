@@ -1,8 +1,9 @@
 // Floating Multilingual Voice Assistant Widget for AgroSmart AI
-// Accessible to both literate and illiterate farmers with visual cues, high-contrast states,
-// spoken audio responses, and smooth text-fallback input.
+// Supports English, Telugu, and Tenglish with granular status feedback, route-aware quick chips,
+// scrollable complete-record cards, confirmation gates, cancel-flow control, and opt-in screen share.
 
 import React, { useState, useRef, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { useVoiceAssistant } from "@/context/VoiceAssistantContext";
 import { speechSynthesisService } from "@/services/voice/SpeechSynthesisService";
 import { AgriLoader } from "@/components/ui/agri-loader";
@@ -27,6 +28,11 @@ import {
   Plane,
   Package,
   Clock,
+  Monitor,
+  MonitorOff,
+  Sprout,
+  Truck,
+  Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +40,7 @@ import { Badge } from "@/components/ui/badge";
 import ErrorBoundary from "@/components/ErrorBoundary";
 
 export const FloatingVoiceAssistant: React.FC = () => {
+  const location = useLocation();
   const {
     isListening,
     isProcessing,
@@ -41,26 +48,32 @@ export const FloatingVoiceAssistant: React.FC = () => {
     isMuted,
     isOpen,
     isSupported,
+    assistantStatus,
+    hasActiveFlow,
     interimTranscript,
     pendingAction,
     history,
     error,
+    screenCaptureSupported,
+    screenCaptureState,
     startListening,
     stopListening,
     sendText,
     confirmPendingAction,
     cancelPendingAction,
+    cancelActiveFlow,
     toggleMute,
     stopSpeaking,
     repeatLastResponse,
     setIsOpen,
+    startScreenCapture,
+    stopScreenCapture,
   } = useVoiceAssistant();
 
   const { language, toggleLanguage, isTelugu } = useLanguage();
   const [inputText, setInputText] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll chat history to latest message
   useEffect(() => {
     if (isOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -84,44 +97,99 @@ export const FloatingVoiceAssistant: React.FC = () => {
     await sendText(msg);
   };
 
+  const statusLabel = (() => {
+    if (isListening) return isTelugu ? "వింటున్నాను... మాట్లాడండి" : "Listening... speak now";
+    switch (assistantStatus) {
+      case "retrieving_data":
+        return isTelugu ? "లైవ్ డేటా తెస్తున్నాను..." : "Retrieving live data...";
+      case "processing":
+        return isTelugu ? "కమాండ్ అర్థం చేసుకుంటున్నాను..." : "Understanding command...";
+      case "awaiting_details":
+        return isTelugu ? "మీ వివరాలు కావాలి" : "Waiting for details";
+      case "awaiting_confirmation":
+        return isTelugu ? "నిర్ధారణ అవసరం" : "Waiting for confirmation";
+      case "executing":
+        return isTelugu ? "అమలు చేస్తున్నాను..." : "Executing operation...";
+      case "speaking":
+        return isTelugu ? "మాట్లాడుతున్నాను..." : "Speaking...";
+      case "success":
+        return isTelugu ? "విజయవంతమైంది" : "Completed";
+      case "error":
+        return isTelugu ? "లోపం ఏర్పడింది" : "Error — see message";
+      default:
+        return isTelugu ? "మీ వ్యవసాయ సహాయకుడు" : "Your AI Farm Assistant";
+    }
+  })();
+
+  const isDroneRoute = location.pathname.includes("spray-booking");
+  const isMarketRoute =
+    location.pathname.includes("market") || location.pathname.includes("demand");
+
   const quickChips = isTelugu
+    ? isDroneRoute
+      ? [
+          { label: "స్క్రీన్ చదువు", query: "ఈ పేజీలో ఏముంది చదువు", icon: HelpCircle },
+          { label: "అన్ని డ్రోన్లు", query: "అందుబాటులో ఉన్న డ్రోన్లు అన్నీ చెప్పు", icon: Plane },
+          { label: "రిజెక్ట్ కారణాలు", query: "తిరస్కరించిన డ్రోన్ బుకింగ్స్ కారణాలు చెప్పు", icon: AlertTriangle },
+          { label: "బుకింగ్ హిస్టరీ", query: "డ్రోన్ బుకింగ్ హిస్టరీ చూపించు", icon: Clock },
+        ]
+      : isMarketRoute
+      ? [
+          { label: "స్క్రీన్ చదువు", query: "ఈ పేజీలో ఏముంది చదువు", icon: HelpCircle },
+          { label: "అన్ని పంట ధరలు", query: "అన్ని పంటల ధరలు చెప్పు", icon: TrendingUp },
+          { label: "మంచి ధర", query: "ఈరోజు ఏ పంటకు మంచి ధర ఉంది?", icon: TrendingUp },
+          { label: "రిజెక్ట్ పంటలు", query: "తిరస్కరించిన పంటలు ఏవి?", icon: AlertTriangle },
+        ]
+      : [
+          { label: "స్క్రీన్ చదువు", query: "ఈ పేజీలో ఏముంది చదువు", icon: HelpCircle },
+          { label: "వాతావరణం", query: "వాతావరణం ఎలా ఉంది", icon: Cloud },
+          { label: "అన్ని పంట ధరలు", query: "అన్ని పంటల ధరలు చెప్పు", icon: TrendingUp },
+          { label: "అన్ని డ్రోన్లు", query: "అందుబాటులో ఉన్న డ్రోన్లు అన్నీ చెప్పు", icon: Plane },
+          { label: "యాక్టివ్ ఆర్డర్లు", query: "యాక్టివ్ ఆర్డర్లు ఎన్ని ఉన్నాయి?", icon: Package },
+          { label: "పంట స్కానర్", query: "పంట వ్యాధి స్కానర్ తెరువు", icon: ScanLine },
+        ]
+    : isDroneRoute
     ? [
-        { label: "స్క్రీన్ చదువు", query: "ఈ పేజీలో ఏముంది చదువు", icon: HelpCircle },
-        { label: "వాతావరణం", query: "వాతావరణం ఎలా ఉంది", icon: Cloud },
-        { label: "బుకింగ్ హిస్టరీ", query: "డ్రోన్ బుకింగ్ హిస్టరీ చూపించు", icon: Clock },
-        { label: "యాక్టివ్ ఆర్డర్లు", query: "ప్రస్తుతం ఎన్ని యాక్టివ్ ఆర్డర్లు ఉన్నాయి?", icon: Package },
-        { label: "రిజెక్ట్ ఆర్డర్లు", query: "తిరస్కరించిన ఆర్డర్లు ఎన్ని ఉన్నాయి?", icon: AlertTriangle },
-        { label: "బల్క్ ఆర్డర్ శాతం", query: "బల్క్ ఆర్డర్ ఎంత శాతం పూర్తయింది?", icon: TrendingUp },
-        { label: "తాజా ఆర్డర్", query: "నా తాజా ఆర్డర్ స్థితి ఏమిటి?", icon: CheckCircle2 },
-        { label: "పంట స్కానర్", query: "పంట వ్యాధి స్కానర్ తెరువు", icon: ScanLine },
+        { label: "Read Screen", query: "What is displayed on this page?", icon: HelpCircle },
+        { label: "All Drones", query: "Show all available drones", icon: Plane },
+        { label: "Rejected Reasons", query: "Read all rejected drone requests and reasons", icon: AlertTriangle },
+        { label: "Booking History", query: "Open booking history", icon: Clock },
+      ]
+    : isMarketRoute
+    ? [
+        { label: "Read Screen", query: "What is displayed on this page?", icon: HelpCircle },
+        { label: "All Crop Prices", query: "List all crops and prices", icon: TrendingUp },
+        { label: "Highest Price", query: "Which crop has the highest price?", icon: TrendingUp },
+        { label: "Rejected Crops", query: "Which crops are rejected?", icon: AlertTriangle },
       ]
     : [
         { label: "Read Screen", query: "What is on my screen right now?", icon: HelpCircle },
         { label: "Weather", query: "How is the weather today?", icon: Cloud },
-        { label: "Booking History", query: "Open booking history", icon: Clock },
+        { label: "All Prices", query: "List all crops and prices", icon: TrendingUp },
+        { label: "All Drones", query: "Show all available drones", icon: Plane },
         { label: "Active Orders", query: "How many active orders are there?", icon: Package },
-        { label: "Rejected Orders", query: "How many rejected orders do I have?", icon: AlertTriangle },
-        { label: "Bulk Progress", query: "What percentage of this bulk order is completed?", icon: TrendingUp },
-        { label: "Latest Order", query: "What is the status of my latest order?", icon: CheckCircle2 },
         { label: "Crop Scanner", query: "Open crop disease scanner", icon: ScanLine },
       ];
 
-  const showTeluguVoiceNote = isTelugu && speechSynthesisService.isSupported() && !speechSynthesisService.hasTeluguVoice();
+  const showTeluguVoiceNote =
+    isTelugu && speechSynthesisService.isSupported() && !speechSynthesisService.hasTeluguVoice();
 
   return (
-    <div data-voice-assistant="true" className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex flex-col items-end max-w-[calc(100vw-32px)]">
-      {/* Expanded Assistant Dialog */}
+    <div
+      data-voice-assistant="true"
+      className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex flex-col items-end max-w-[calc(100vw-32px)]"
+    >
       {isOpen && (
         <div
           role="region"
           aria-label="AgroSmart Voice Assistant"
-          className="mb-3 w-[calc(100vw-32px)] sm:w-[420px] max-h-[80vh] h-[520px] bg-card border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-200"
+          className="mb-3 w-[calc(100vw-32px)] sm:w-[420px] max-h-[82vh] h-[540px] bg-card border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-200"
         >
           {/* Header */}
-          <div className="bg-primary/10 border-b border-border/80 px-4 py-3 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
+          <div className="bg-primary/10 border-b border-border/80 px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-9 h-9 rounded-full flex items-center justify-center transition-all ${
+                className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center transition-all ${
                   isListening
                     ? "bg-red-500 text-white animate-pulse"
                     : isSpeaking
@@ -129,43 +197,26 @@ export const FloatingVoiceAssistant: React.FC = () => {
                     : "bg-primary/20 text-primary"
                 }`}
               >
-                {isListening ? (
-                  <Mic className="w-5 h-5 animate-bounce" />
-                ) : (
-                  <Sparkles className="w-5 h-5" />
-                )}
+                {isListening ? <Mic className="w-5 h-5 animate-bounce" /> : <Sparkles className="w-5 h-5" />}
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="font-semibold text-sm leading-none text-foreground">
+                  <h3 className="font-semibold text-sm leading-none text-foreground truncate">
                     {isTelugu ? "అగ్రోస్మార్ట్ వాయిస్" : "AgroSmart Voice"}
                   </h3>
                   {isSpeaking && (
-                    <span className="flex h-2 w-2 relative">
+                    <span className="flex h-2 w-2 relative shrink-0">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                       <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  {isListening
-                    ? isTelugu
-                      ? "వింటున్నాను... మాట్లాడండి"
-                      : "Listening... speak now"
-                    : isProcessing
-                    ? isTelugu
-                      ? "ఆలోచిస్తున్నాను..."
-                      : "Processing..."
-                    : isTelugu
-                    ? "మీ వ్యవసాయ సహాయకుడు"
-                    : "Your AI Farm Assistant"}
-                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{statusLabel}</p>
               </div>
             </div>
 
             {/* Quick Controls */}
-            <div className="flex items-center gap-1">
-              {/* Language Switch */}
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={toggleLanguage}
@@ -176,21 +227,42 @@ export const FloatingVoiceAssistant: React.FC = () => {
                 <span>{language === "en" ? "EN" : "తె"}</span>
               </button>
 
-              {/* Mute Toggle */}
+              {screenCaptureSupported && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    screenCaptureState.active ? stopScreenCapture() : void startScreenCapture()
+                  }
+                  className={`p-1.5 rounded-md transition-colors ${
+                    screenCaptureState.active
+                      ? "text-emerald-600 bg-emerald-500/15"
+                      : "text-muted-foreground hover:bg-muted"
+                  }`}
+                  title={
+                    screenCaptureState.active
+                      ? "Stop screen share"
+                      : "Share screen explicitly (opt-in)"
+                  }
+                >
+                  {screenCaptureState.active ? (
+                    <MonitorOff className="w-4 h-4" />
+                  ) : (
+                    <Monitor className="w-4 h-4" />
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={toggleMute}
                 className={`p-1.5 rounded-md transition-colors ${
-                  isMuted
-                    ? "text-destructive hover:bg-destructive/10"
-                    : "text-muted-foreground hover:bg-muted"
+                  isMuted ? "text-destructive hover:bg-destructive/10" : "text-muted-foreground hover:bg-muted"
                 }`}
                 title={isMuted ? "Unmute Voice" : "Mute Voice"}
               >
                 {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
 
-              {/* Stop Speaking if active */}
               {isSpeaking && (
                 <button
                   type="button"
@@ -202,7 +274,6 @@ export const FloatingVoiceAssistant: React.FC = () => {
                 </button>
               )}
 
-              {/* Repeat Last Answer */}
               <button
                 type="button"
                 onClick={repeatLastResponse}
@@ -212,7 +283,6 @@ export const FloatingVoiceAssistant: React.FC = () => {
                 <RotateCcw className="w-4 h-4" />
               </button>
 
-              {/* Close Button */}
               <button
                 type="button"
                 onClick={() => {
@@ -228,17 +298,29 @@ export const FloatingVoiceAssistant: React.FC = () => {
             </div>
           </div>
 
+          {/* Explicit Screen Share Status Bar */}
+          {screenCaptureState.active && (
+            <div className="px-3 py-1.5 bg-emerald-500/10 border-b border-emerald-500/20 flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300">
+              <span className="truncate">Screen sharing active ({screenCaptureState.label || "browser tab"})</span>
+              <button
+                type="button"
+                onClick={stopScreenCapture}
+                className="font-semibold underline shrink-0 ml-2"
+              >
+                Stop
+              </button>
+            </div>
+          )}
+
           {/* Messages Area */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-background/50">
             {history.map((item) => (
               <div
                 key={item.id}
-                className={`flex flex-col ${
-                  item.role === "user" ? "items-end" : "items-start"
-                }`}
+                className={`flex flex-col ${item.role === "user" ? "items-end" : "items-start"}`}
               >
                 <div
-                  className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm shadow-xs ${
+                  className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm shadow-xs ${
                     item.role === "user"
                       ? "bg-primary text-primary-foreground rounded-br-xs"
                       : "bg-muted text-foreground rounded-bl-xs border border-border/60"
@@ -246,21 +328,67 @@ export const FloatingVoiceAssistant: React.FC = () => {
                 >
                   <p className="whitespace-pre-wrap leading-relaxed">{item.text}</p>
 
-                  {/* Concise Result Cards */}
-                  {item.cardType === "orders_list" && Array.isArray(item.cardData) && (
-                    <div className="mt-2.5 space-y-1.5 pt-2 border-t border-border/50 text-xs">
-                      {item.cardData.slice(0, 4).map((ord: any, idx: number) => (
-                        <div key={idx} className="flex items-center justify-between p-1.5 bg-background/80 rounded-md border border-border/40 text-[11px]">
-                          <div className="min-w-0 pr-1">
+                  {/* Orders List (Complete scrollable list — never truncated to 4) */}
+                  {item.cardType === "orders_list" && Array.isArray(item.cardData) && item.cardData.length > 0 && (
+                    <div className="mt-2.5 space-y-1.5 pt-2 border-t border-border/50 text-xs max-h-52 overflow-y-auto pr-1">
+                      {item.cardData.map((ord: any, idx: number) => (
+                        <div key={ord.id || idx} className="flex items-center justify-between p-1.5 bg-background/80 rounded-md border border-border/40 text-[11px] gap-2">
+                          <div className="min-w-0">
                             <p className="font-semibold truncate text-foreground">{ord.crop_name}</p>
-                            <p className="text-[10px] text-muted-foreground">{ord.quantity} kg • ₹{ord.total_price}</p>
+                            <p className="text-[10px] text-muted-foreground">{ord.quantity} {ord.unit || "kg"} • ₹{ord.total_price}</p>
+                            {ord.rejection_reason && (
+                              <p className="text-[10px] text-destructive">Reason: {ord.rejection_reason}</p>
+                            )}
                           </div>
                           <Badge
                             variant={ord.status === "rejected" ? "destructive" : ord.status === "pending" ? "outline" : "default"}
-                            className="text-[9px] py-0 px-1.5 capitalize"
+                            className="text-[9px] py-0 px-1.5 capitalize shrink-0"
                           >
                             {ord.status?.replace(/_/g, " ")}
                           </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Drones / Operators List */}
+                  {item.cardType === "drones_list" && Array.isArray(item.cardData) && item.cardData.length > 0 && (
+                    <div className="mt-2.5 space-y-1.5 pt-2 border-t border-border/50 text-xs max-h-52 overflow-y-auto pr-1">
+                      {item.cardData.map((p: any, idx: number) => (
+                        <div key={p.id || idx} className="p-2 bg-background/80 rounded-md border border-border/40 text-[11px] space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-foreground truncate">
+                              {idx + 1}. {p.provider_name}
+                            </span>
+                            <span className="font-bold text-primary shrink-0">₹{p.rate_per_acre}/ac</span>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground">
+                            {p.service_type} • {p.service_region || "Region N/A"} • ★ {p.rating ?? "—"}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Spray Bookings List (shows exact rejection/cancellation reason verbatim) */}
+                  {item.cardType === "bookings_list" && Array.isArray(item.cardData) && item.cardData.length > 0 && (
+                    <div className="mt-2.5 space-y-1.5 pt-2 border-t border-border/50 text-xs max-h-52 overflow-y-auto pr-1">
+                      {item.cardData.map((b: any, idx: number) => (
+                        <div key={b.id || idx} className="p-2 bg-background/80 rounded-md border border-border/40 text-[11px] space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-foreground truncate">{b.crop} ({b.booking_id || b.id})</span>
+                            <Badge variant={b.status === "REJECTED" ? "destructive" : "outline"} className="text-[9px] shrink-0">
+                              {b.status}
+                            </Badge>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground">
+                            {b.provider_name} • {b.field_area} ac • {b.booking_date} • ₹{b.estimated_cost}
+                          </p>
+                          {(b.rejection_reason || b.cancellation_reason) && (
+                            <p className="text-[10px] text-destructive">
+                              Reason: {b.rejection_reason || b.cancellation_reason}
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -273,9 +401,25 @@ export const FloatingVoiceAssistant: React.FC = () => {
                         <Badge className="text-[9px] capitalize">{item.cardData.status}</Badge>
                       </div>
                       <div className="flex justify-between text-[11px] text-muted-foreground pt-0.5">
-                        <span>Quantity: <strong>{item.cardData.quantity} kg</strong></span>
+                        <span>Qty: <strong>{item.cardData.quantity} {item.cardData.unit || "kg"}</strong></span>
                         <span>Total: <strong>₹{item.cardData.total_price}</strong></span>
                       </div>
+                    </div>
+                  )}
+
+                  {item.cardType === "logistics" && item.cardData && (
+                    <div className="mt-2.5 p-2 bg-background/80 rounded-lg border border-border/50 text-xs space-y-1">
+                      <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                        <Truck className="w-3.5 h-3.5 text-primary" />
+                        <span>{item.cardData.crop_name}</span>
+                        <Badge className="ml-auto text-[9px] capitalize">{String(item.cardData.status || "").replace(/_/g, " ")}</Badge>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground">
+                        Order #{String(item.cardData.id || "").slice(0, 8)} • {item.cardData.quantity} {item.cardData.unit || "kg"} • ₹{item.cardData.total_price}
+                      </p>
+                      {item.cardData.delivery_address && (
+                        <p className="text-[10px] text-muted-foreground">To: {item.cardData.delivery_address}</p>
+                      )}
                     </div>
                   )}
 
@@ -286,10 +430,7 @@ export const FloatingVoiceAssistant: React.FC = () => {
                         <span className="font-bold text-primary text-xs">{item.cardData.progress_percentage}%</span>
                       </div>
                       <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
-                        <div
-                          className="bg-primary h-full rounded-full transition-all"
-                          style={{ width: `${item.cardData.progress_percentage}%` }}
-                        />
+                        <div className="bg-primary h-full rounded-full transition-all" style={{ width: `${item.cardData.progress_percentage}%` }} />
                       </div>
                       <div className="grid grid-cols-2 text-[10px] text-muted-foreground">
                         <span>Fulfilled: <strong>{item.cardData.fulfilled_quantity} {item.cardData.unit}</strong></span>
@@ -305,77 +446,102 @@ export const FloatingVoiceAssistant: React.FC = () => {
                       </p>
                       <div className="flex items-center justify-between text-[11px] gap-2">
                         <span className="font-bold text-sm text-primary">
-                          {typeof item.cardData.current?.temperature === "number"
-                            ? `${item.cardData.current.temperature}°C`
-                            : "—"}
+                          {typeof item.cardData.current?.temperature === "number" ? `${item.cardData.current.temperature}°C` : "—"}
                         </span>
                         <span className="truncate">{item.cardData.current?.condition}</span>
                         <span className="text-muted-foreground shrink-0">💧 {item.cardData.current?.humidity}%</span>
                       </div>
-                      {typeof item.cardData.current?.wind_speed === "number" && (
-                        <p className="text-[11px] text-muted-foreground tabular-nums">
-                          {isTelugu ? "గాలి వేగం:" : "Wind:"} {item.cardData.current.wind_speed} km/h
-                        </p>
-                      )}
+                      <p className="text-[10px] text-muted-foreground">
+                        Wind: {item.cardData.current?.wind_speed} km/h • {item.cardData.source || "open-meteo"}
+                      </p>
                     </div>
                   )}
 
-                  {item.cardType === "price_list" && Array.isArray(item.cardData) && (
-                    <div className="mt-2.5 space-y-1 pt-2 border-t border-border/50 text-xs">
+                  {item.cardType === "price_list" && Array.isArray(item.cardData) && item.cardData.length > 0 && (
+                    <div className="mt-2.5 space-y-1 pt-2 border-t border-border/50 text-xs max-h-52 overflow-y-auto pr-1">
                       {item.cardData.map((c: any, idx: number) => (
-                        <div key={idx} className="flex justify-between items-center text-[11px] p-1 bg-background/80 rounded border border-border/40">
-                          <span className="font-medium text-foreground">{c.name}</span>
-                          <span className="font-bold text-primary">₹{c.price}/{c.unit || "kg"}</span>
+                        <div key={c.id || idx} className="flex justify-between items-center text-[11px] p-1 bg-background/80 rounded border border-border/40 gap-2">
+                          <span className="font-medium text-foreground truncate">{c.name || c.crop_name}</span>
+                          <span className="font-bold text-primary shrink-0">₹{c.price}/{c.unit || "kg"}</span>
                         </div>
                       ))}
                     </div>
                   )}
+
+                  {item.cardType === "schemes" && Array.isArray(item.cardData) && (
+                    <div className="mt-2.5 space-y-1 pt-2 border-t border-border/50 text-xs max-h-48 overflow-y-auto pr-1">
+                      {item.cardData.map((s: any, idx: number) => (
+                        <div key={s.id || idx} className="p-1.5 bg-background/80 rounded border border-border/40 text-[11px]">
+                          <p className="font-semibold text-foreground">{s.title || s.name}</p>
+                          <p className="text-[10px] text-muted-foreground">{s.category}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {item.cardType === "farmers_list" && Array.isArray(item.cardData) && (
+                    <div className="mt-2.5 space-y-1 pt-2 border-t border-border/50 text-xs max-h-48 overflow-y-auto pr-1">
+                      {item.cardData.map((f: any, idx: number) => (
+                        <div key={idx} className="p-1.5 bg-background/80 rounded border border-border/40 text-[11px] flex items-center gap-2">
+                          <Users className="w-3.5 h-3.5 text-primary shrink-0" />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-foreground truncate">{f.name}</p>
+                            <p className="text-[10px] text-muted-foreground truncate">{f.region}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {item.cardType === "scan_result" && item.cardData && (
+                    <div className="mt-2.5 p-2 bg-background/80 rounded-lg border border-border/50 text-xs space-y-0.5">
+                      <p className="font-bold text-foreground">{item.cardData.disease}</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        Confidence: {item.cardData.confidence}% • Severity: {item.cardData.severity}
+                      </p>
+                    </div>
+                  )}
+
+                  {item.cardType === "crop_plan" && item.cardData && (
+                    <div className="mt-2.5 p-2 bg-background/80 rounded-lg border border-border/50 text-xs flex items-center gap-2">
+                      <Sprout className="w-4 h-4 text-primary shrink-0" />
+                      <span className="text-[11px] text-foreground">Crop plan recommendation received</span>
+                    </div>
+                  )}
                 </div>
-                <span className="text-[10px] text-muted-foreground/70 mt-1 px-1">
-                  {item.time}
-                </span>
+                <span className="text-[10px] text-muted-foreground/70 mt-1 px-1">{item.time}</span>
               </div>
             ))}
 
-            {/* Live Listening Interim Transcript Bubble */}
             {isListening && (
               <div className="flex flex-col items-end animate-pulse">
-                <div className="max-w-[85%] bg-primary/20 border border-primary/40 text-primary-foreground rounded-2xl rounded-br-xs px-3.5 py-2.5 text-sm">
+                <div className="max-w-[85%] bg-primary/20 border border-primary/40 rounded-2xl rounded-br-xs px-3.5 py-2.5 text-sm">
                   <div className="flex items-center gap-2 text-foreground">
                     <span className="flex gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
                       <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                     </span>
-                    <p className="italic">
-                      {interimTranscript || (isTelugu ? "మీ స్వరం వింటున్నాను..." : "Listening...")}
-                    </p>
+                    <p className="italic">{interimTranscript || (isTelugu ? "మీ స్వరం వింటున్నాను..." : "Listening...")}</p>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Processing state indicator */}
             {isProcessing && (
               <div className="flex items-start">
                 <div className="bg-muted text-foreground border border-border/60 rounded-2xl rounded-bl-xs px-3.5 py-2 text-xs">
-                  <AgriLoader
-                    variant="chat"
-                    size="sm"
-                    iconClassName="text-primary"
-                    label={isTelugu ? "AgroSmart AI ఆలోచిస్తోంది..." : "AgroSmart AI is thinking..."}
-                  />
+                  <AgriLoader variant="chat" size="sm" iconClassName="text-primary" label={statusLabel} />
                 </div>
               </div>
             )}
 
-            {/* Pending Consequential Action Card (Confirmation Gate) */}
             {pendingAction && (
-              <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2.5 my-2 animate-in fade-in duration-200">
+              <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2.5 my-2">
                 <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-semibold text-xs">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{isTelugu ? "బుకింగ్ నిర్ధారణ అవసరం" : "Confirmation Required"}</span>
+                  <span>{isTelugu ? "నిర్ధారణ అవసరం" : "Confirmation Required"}</span>
                 </div>
-                <p className="text-xs text-foreground/90 leading-relaxed">
+                <p className="text-xs text-foreground/90 whitespace-pre-wrap leading-relaxed">
                   {isTelugu ? pendingAction.summaryTe : pendingAction.summaryEn}
                 </p>
                 <div className="flex items-center gap-2 pt-1">
@@ -385,7 +551,7 @@ export const FloatingVoiceAssistant: React.FC = () => {
                     className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 gap-1.5 shadow-sm"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    {isTelugu ? "ఖరారు చేయి" : "Confirm Booking"}
+                    {isTelugu ? "ఖరారు చేయి" : "Confirm"}
                   </Button>
                   <Button
                     size="sm"
@@ -399,7 +565,17 @@ export const FloatingVoiceAssistant: React.FC = () => {
               </div>
             )}
 
-            {/* Error Message Notice */}
+            {hasActiveFlow && !pendingAction && (
+              <div className="flex items-center justify-between p-2 rounded-lg bg-muted/60 border border-border text-[11px]">
+                <span className="text-muted-foreground">
+                  {isTelugu ? "మల్టీ-స్టెప్ కమాండ్ నడుస్తోంది..." : "Multi-step command in progress..."}
+                </span>
+                <button type="button" onClick={cancelActiveFlow} className="text-destructive font-semibold">
+                  {isTelugu ? "రద్దు" : "Cancel"}
+                </button>
+              </div>
+            )}
+
             {error && (
               <div className="p-2.5 bg-destructive/10 border border-destructive/20 text-destructive rounded-lg text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -410,7 +586,7 @@ export const FloatingVoiceAssistant: React.FC = () => {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Quick Action Chips */}
+          {/* Route-Aware Quick Action Chips */}
           <div className="px-3 py-2 bg-muted/40 border-t border-border flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {quickChips.map((chip, idx) => (
               <button
@@ -426,27 +602,17 @@ export const FloatingVoiceAssistant: React.FC = () => {
           </div>
 
           {/* Text Fallback & Mic Trigger Footer */}
-          <form
-            onSubmit={handleSendText}
-            className="p-3 bg-card border-t border-border flex items-center gap-2"
-          >
+          <form onSubmit={handleSendText} className="p-3 bg-card border-t border-border flex items-center gap-2">
             <Input
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               placeholder={
-                isTelugu
-                  ? "ఇక్కడ టైప్ చేయండి లేదా మైక్ వాడండి..."
-                  : "Type your query or tap mic..."
+                isTelugu ? "తెలుగు, Tenglish లేదా English లో టైప్ చేయండి..." : "Type in English, Telugu, or Tenglish..."
               }
               className="text-xs h-9 bg-muted/50 border-border focus-visible:ring-primary"
             />
             {inputText.trim() ? (
-              <Button
-                type="submit"
-                size="sm"
-                disabled={isProcessing}
-                className="h-9 w-9 p-0 rounded-lg shrink-0"
-              >
+              <Button type="submit" size="sm" disabled={isProcessing} className="h-9 w-9 p-0 rounded-lg shrink-0">
                 <Send className="w-4 h-4" />
               </Button>
             ) : (
@@ -461,11 +627,7 @@ export const FloatingVoiceAssistant: React.FC = () => {
                 }`}
                 title={isListening ? "Stop Listening" : "Start Speaking"}
               >
-                {isListening ? (
-                  <MicOff className="w-4 h-4" />
-                ) : (
-                  <Mic className="w-4 h-4" />
-                )}
+                {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
               </Button>
             )}
           </form>
@@ -476,7 +638,6 @@ export const FloatingVoiceAssistant: React.FC = () => {
             </div>
           )}
 
-          {/* Unsupported Web Speech notice if relevant */}
           {!isSupported && (
             <div className="bg-amber-500/10 text-amber-700 dark:text-amber-400 text-[10px] px-3 py-1 text-center border-t border-amber-500/20">
               {isTelugu
@@ -487,15 +648,10 @@ export const FloatingVoiceAssistant: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Action Button (FAB) */}
+      {/* Floating Action Button */}
       <div className="relative flex items-center">
-        {/* Pulsing indicator ring when listening */}
-        {isListening && (
-          <span className="absolute -inset-1 rounded-full bg-red-500/30 animate-ping pointer-events-none" />
-        )}
-        {isSpeaking && (
-          <span className="absolute -inset-1 rounded-full bg-emerald-500/30 animate-pulse pointer-events-none" />
-        )}
+        {isListening && <span className="absolute -inset-1 rounded-full bg-red-500/30 animate-ping pointer-events-none" />}
+        {isSpeaking && <span className="absolute -inset-1 rounded-full bg-emerald-500/30 animate-pulse pointer-events-none" />}
 
         <button
           type="button"
@@ -527,15 +683,9 @@ export const FloatingVoiceAssistant: React.FC = () => {
           ) : (
             <Mic className="w-6 h-6" />
           )}
-
-          {/* Subtle status badge */}
           <span
             className={`absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-background ${
-              isListening
-                ? "bg-red-500"
-                : isSpeaking
-                ? "bg-emerald-400 animate-pulse"
-                : "bg-primary-foreground"
+              isListening ? "bg-red-500" : isSpeaking ? "bg-emerald-400 animate-pulse" : "bg-primary-foreground"
             }`}
           />
         </button>

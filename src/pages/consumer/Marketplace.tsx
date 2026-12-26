@@ -7,6 +7,7 @@ import CropCard, { type MarketCrop } from "@/components/marketplace/CropCard";
 import OrderModal from "@/components/marketplace/OrderModal";
 import { Button } from "@/components/ui/button";
 import { AgriLoader } from "@/components/ui/agri-loader";
+import { contextService } from "@/services/voice/ContextService";
 
 const ITEMS_PER_PAGE = 20;
 
@@ -237,6 +238,31 @@ const Marketplace = () => {
 
   // Reset page on filter change
   useEffect(() => { setPage(1); }, [debouncedSearch, cropFilter, regionFilter, typeFilter, priceRange, sortBy]);
+
+  // Publish BOTH paginated visible slice and full dataset for Voice Assistant accuracy
+  useEffect(() => {
+    const mapCrop = (m: MarketCrop) => ({
+      id: `${m.farmer_id}_${m.crop_name}`,
+      name: m.crop_name,
+      price: m.expected_price,
+      unit: "kg",
+      quantity: m.total_yield,
+      farmer_id: m.farmer_id,
+      farmer_name: m.farmer_name,
+      region: m.region,
+      farming_type: m.farming_type,
+      demand: m.demand_level,
+    });
+    contextService.setScreenData("marketplace", {
+      allRecords: items.map(mapCrop),
+      visibleRecords: paginated.map(mapCrop),
+      filters: { crop: cropFilter, region: regionFilter, type: typeFilter, sortBy, priceRange },
+      searchQuery: debouncedSearch,
+      pagination: { page, pageSize: ITEMS_PER_PAGE, total: filtered.length, totalPages },
+      selectedItem: modalItem ? mapCrop(modalItem) : null,
+      availableActions: ["search_crops", "filter_region", "sort_price", "place_order", "bulk_order"],
+    });
+  }, [items, paginated, filtered.length, totalPages, page, debouncedSearch, cropFilter, regionFilter, typeFilter, sortBy, priceRange, modalItem]);
 
   return (
     <div className="space-y-6 animate-fade-in">

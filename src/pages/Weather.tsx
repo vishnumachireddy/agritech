@@ -19,14 +19,22 @@ import {
   Mail,
   Bell,
   Send,
-  ShieldAlert
+  ShieldAlert,
+  Clock,
+  GitCompare
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { API_BASE } from "@/config";
-import { fetchLiveWeather, type WeatherData } from "@/services/weatherService";
+import {
+  fetchLiveWeather,
+  compareWeatherSources,
+  getLastLocationIfFresh,
+  type WeatherData,
+  type WeatherComparison,
+} from "@/services/weatherService";
 import { contextService } from "@/services/voice/ContextService";
 
 const INDIAN_REGIONS = [
@@ -63,12 +71,15 @@ const Weather = () => {
 
   // Location detection states
   const [locationStatus, setLocationStatus] = useState<
-    "idle" | "requesting" | "acquired" | "denied" | "unavailable" | "manual"
+    "idle" | "requesting" | "acquired" | "denied" | "unavailable" | "manual" | "saved"
   >("idle");
   const [currentCoords, setCurrentCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [manualQuery, setManualQuery] = useState("");
-  const [selectedRegion, setSelectedRegion] = useState("Andhra Pradesh");
+  const [selectedRegion, setSelectedRegion] = useState("");
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [comparison, setComparison] = useState<WeatherComparison | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
 
   // Weather alert email states
   const [sendingAlert, setSendingAlert] = useState(false);
@@ -77,6 +88,25 @@ const Weather = () => {
   >([]);
 
   const registeredEmail = user?.email || localStorage.getItem("user_email") || "farmer@agri.com";
+
+  const isStaleData = (() => {
+    const refTs = weather?.fetched_at || weather?.location?.updated_at;
+    if (!refTs) return false;
+    const ms = Date.now() - new Date(refTs).getTime();
+    return Number.isFinite(ms) && ms > 15 * 60 * 1000;
+  })();
+
+  const formatTimestamp = (iso?: string) => {
+    if (!iso) return "Unknown";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
 
   const handleTriggerAlert = async (alertOpts: {
     title: string;
@@ -157,19 +187,26 @@ const Weather = () => {
    * Fetch weather using coordinates or regional query
    */
   const fetchWeatherData = useCallback(
-    async (params: { lat?: number; lon?: number; region?: string }) => {
+    async (params: { lat?: number; lon?: number; region?: string; forceRefresh?: boolean }) => {
       setLoading(true);
       setError(null);
+      setComparison(null);
+      setCompareError(null);
 
       try {
         const data: WeatherData = await fetchLiveWeather(params);
         setWeather(data);
+        if (typeof data.location?.latitude === "number" && typeof data.location?.longitude === "number") {
+          setCurrentCoords({ lat: data.location.latitude, lon: data.location.longitude });
+        }
         contextService.setScreenData("weather", data);
 
-        const updateTime = data.location?.updated_at
-          ? new Date(data.location.updated_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        setLastUpdated(updateTime);
+        const updateTime = data.fetched_at || data.location?.updated_at;
+        setLastUpdated(
+          updateTime
+            ? new Date(updateTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        );
         setLoading(false);
 
         const hasHeavyPrecip = data.forecast?.some((d) => d.precipitation > 10) || data.current.weather_code >= 80;
@@ -224,17 +261,45 @@ const Weather = () => {
   );
 
   /**
+   * When GPS is denied or unavailable, NEVER silently substitute "Andhra Pradesh".
+   * Only restore a recent user-saved location (labeled clearly as saved) or prompt the user to choose one.
+   */
+  const restoreSavedLocationOrPrompt = useCallback(
+    (status: "denied" | "unavailable") => {
+      setLocationStatus(status);
+      const saved = getLastLocationIfFresh(30 * 60 * 1000);
+      if (saved && typeof saved.lat === "number" && typeof saved.lon === "number") {
+        setCurrentCoords({ lat: saved.lat, lon: saved.lon });
+        setLocationStatus("saved");
+        fetchWeatherData({ lat: saved.lat, lon: saved.lon });
+        return;
+      }
+      if (saved && saved.region?.trim()) {
+        setManualQuery(saved.region.trim());
+        setLocationStatus("saved");
+        fetchWeatherData({ region: saved.region.trim() });
+        return;
+      }
+      setWeather(null);
+      setError(null);
+      setLoading(false);
+    },
+    [fetchWeatherData]
+  );
+
+  /**
    * Request precise browser geolocation
    */
   const requestCurrentLocation = useCallback(() => {
     if (!navigator.geolocation) {
-      setLocationStatus("unavailable");
-      toast.error("Geolocation is not supported by your browser. Using manual fallback.");
-      fetchWeatherData({ region: user?.region || selectedRegion });
+      toast.error("Geolocation is not supported by your browser. Please search your location manually.");
+      restoreSavedLocationOrPrompt("unavailable");
       return;
     }
 
     setLocationStatus("requesting");
+    setLoading(true);
+    setError(null);
 
     navigator.geolocation.getCurrentPosition(
       async (position) => {
@@ -243,19 +308,17 @@ const Weather = () => {
         setCurrentCoords({ lat, lon });
         setLocationStatus("acquired");
         toast.success("Exact farm location detected!");
-        await fetchWeatherData({ lat, lon });
+        await fetchWeatherData({ lat, lon, forceRefresh: true });
       },
       (geoError) => {
         console.warn("Geolocation permission error or timeout:", geoError);
         if (geoError.code === geoError.PERMISSION_DENIED) {
-          setLocationStatus("denied");
-          toast.info("Location permission was denied. You can select your region manually below.");
+          toast.info("Location permission was denied. Please search or select your location manually.");
+          restoreSavedLocationOrPrompt("denied");
         } else {
-          setLocationStatus("unavailable");
-          toast.warning("Could not acquire GPS position. Falling back to manual region.");
+          toast.warning("Could not acquire GPS position. Please search or select your location manually.");
+          restoreSavedLocationOrPrompt("unavailable");
         }
-        // Fallback to manual region
-        fetchWeatherData({ region: user?.region || selectedRegion });
       },
       {
         enableHighAccuracy: true,
@@ -263,7 +326,7 @@ const Weather = () => {
         maximumAge: 60000,
       }
     );
-  }, [user, selectedRegion, fetchWeatherData]);
+  }, [fetchWeatherData, restoreSavedLocationOrPrompt]);
 
   // Automatically request exact location on initial component mount
   useEffect(() => {
@@ -275,23 +338,48 @@ const Weather = () => {
     if (!manualQuery.trim()) return;
     setLocationStatus("manual");
     setCurrentCoords(null);
-    fetchWeatherData({ region: manualQuery.trim() });
+    fetchWeatherData({ region: manualQuery.trim(), forceRefresh: true });
   };
 
   const handleRegionSelect = (reg: string) => {
     setSelectedRegion(reg);
+    if (!reg) return;
     setLocationStatus("manual");
     setCurrentCoords(null);
-    fetchWeatherData({ region: reg });
+    fetchWeatherData({ region: reg, forceRefresh: true });
   };
 
   const handleRefresh = () => {
     if (currentCoords) {
-      fetchWeatherData(currentCoords);
+      fetchWeatherData({ ...currentCoords, forceRefresh: true });
+    } else if (manualQuery.trim() || selectedRegion) {
+      fetchWeatherData({ region: manualQuery.trim() || selectedRegion, forceRefresh: true });
     } else {
-      fetchWeatherData({ region: manualQuery.trim() || selectedRegion });
+      requestCurrentLocation();
+      return;
     }
-    toast.info("Refreshing weather conditions...");
+    toast.info("Refreshing live weather conditions...");
+  };
+
+  const handleCompareSources = async () => {
+    const lat = weather?.location?.latitude ?? currentCoords?.lat;
+    const lon = weather?.location?.longitude ?? currentCoords?.lon;
+    if (typeof lat !== "number" || typeof lon !== "number") {
+      toast.error("Coordinates unavailable. Detect GPS or search a location first.");
+      return;
+    }
+    setComparing(true);
+    setCompareError(null);
+    try {
+      const result = await compareWeatherSources(lat, lon);
+      setComparison(result);
+    } catch (err: any) {
+      setCompareError(
+        err?.message || "Could not compare secondary weather source right now."
+      );
+    } finally {
+      setComparing(false);
+    }
   };
 
   const today = new Date().toLocaleDateString("en-IN", {
@@ -324,8 +412,30 @@ const Weather = () => {
           )}
           {locationStatus === "manual" && (
             <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30 gap-1.5 py-1 px-3">
-              Manual Fallback
+              Manual Location
             </Badge>
+          )}
+          {locationStatus === "saved" && (
+            <Badge variant="outline" className="bg-blue-500/10 text-blue-600 border-blue-500/30 gap-1.5 py-1 px-3">
+              Last Saved Location
+            </Badge>
+          )}
+          {isStaleData && (
+            <Badge variant="outline" className="bg-rose-500/10 text-rose-600 border-rose-500/30 gap-1.5 py-1 px-3">
+              <Clock className="w-3 h-3" /> Older than 15m
+            </Badge>
+          )}
+          {weather && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleCompareSources}
+              disabled={comparing}
+              className="gap-1.5 text-xs h-8"
+            >
+              <GitCompare className="w-3.5 h-3.5" />
+              {comparing ? "Comparing..." : "Compare Sources"}
+            </Button>
           )}
           <Button
             size="sm"
@@ -351,8 +461,8 @@ const Weather = () => {
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
             <span>
               {locationStatus === "denied"
-                ? "Browser location permission was denied. Weather is currently displayed for your default region. You can retry detection or select another area."
-                : "Exact GPS position could not be acquired. Showing regional fallback."}
+                ? "Browser location permission was denied. No location has been assumed. Search your village/city or choose a state below."
+                : "Exact GPS position could not be acquired. No location has been assumed. Search your village/city or choose a state below."}
             </span>
           </div>
           <Button
@@ -424,8 +534,10 @@ const Weather = () => {
             <select
               value={selectedRegion}
               onChange={(e) => handleRegionSelect(e.target.value)}
+              aria-label="Select state"
               className="bg-muted px-3 py-1.5 rounded-lg text-xs font-medium border border-border focus:ring-2 focus:ring-primary focus:outline-none w-full md:w-auto"
             >
+              <option value="">Select State...</option>
               {INDIAN_REGIONS.map((r) => (
                 <option key={r} value={r}>
                   {r}
@@ -497,20 +609,83 @@ const Weather = () => {
               <div className="p-3 bg-muted/40 rounded-lg border border-border/50">
                 <p className="text-[10px] uppercase text-muted-foreground font-semibold">State / Country</p>
                 <p className="text-sm font-bold text-foreground truncate">
-                  {weather.location.state || selectedRegion}, {weather.location.country || "IN"}
+                  {weather.location.state || "Not specified"}, {weather.location.country || "—"}
                 </p>
               </div>
             </div>
 
-            {weather.location.latitude && weather.location.longitude && (
-              <div className="mt-3 pt-2 border-t border-border/40 flex items-center justify-between text-[11px] text-muted-foreground">
+            <div className="mt-3 pt-2 border-t border-border/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {typeof weather.location.latitude === "number" && typeof weather.location.longitude === "number" && (
+                  <span>
+                    Coordinates: <strong>{weather.location.latitude.toFixed(4)}° N, {weather.location.longitude.toFixed(4)}° E</strong>
+                  </span>
+                )}
                 <span>
-                  Coordinates: <strong>{weather.location.latitude.toFixed(4)}° N, {weather.location.longitude.toFixed(4)}° E</strong>
+                  Source: <strong className="uppercase">{weather.source || "open-meteo"}</strong>
+                  {weather.cached ? " (cached)" : ""}
                 </span>
-                <span>Date: {today}</span>
+                <span>
+                  Observed: <strong>{formatTimestamp(weather.observed_at)}</strong>
+                  {weather.timezone ? ` (${weather.timezone})` : ""}
+                </span>
+                <span>
+                  Fetched: <strong>{formatTimestamp(weather.fetched_at || weather.location.updated_at)}</strong>
+                </span>
               </div>
-            )}
+              <span>Date: {today}</span>
+            </div>
           </div>
+
+          {/* Transparent Multi-Source Weather Comparison (Raw Unadjusted Readings) */}
+          {(comparison || compareError) && (
+            <div className="p-4 bg-card border border-border rounded-xl card-shadow space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  <GitCompare className="w-4 h-4 text-primary" />
+                  <span>Source Comparison (Raw Unadjusted Values)</span>
+                </div>
+                {comparison?.temperature_difference_c !== null && comparison?.temperature_difference_c !== undefined && (
+                  <Badge variant="outline" className="text-[11px]">
+                    Δ Temp: {comparison.temperature_difference_c.toFixed(1)}°C
+                  </Badge>
+                )}
+              </div>
+              {compareError ? (
+                <p className="text-xs text-amber-600 dark:text-amber-400">{compareError}</p>
+              ) : comparison ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {comparison.sources.map((src) => {
+                      const isLive = typeof src.temperature === "number" && !src.unavailable && !src.error;
+                      return (
+                      <div key={src.provider} className="p-3 rounded-lg bg-muted/40 border border-border/60 text-xs space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold uppercase text-foreground">{src.provider}</span>
+                          <Badge variant={isLive ? "outline" : "destructive"} className="text-[10px]">
+                            {isLive ? "Live" : "Unavailable"}
+                          </Badge>
+                        </div>
+                        {isLive ? (
+                          <div className="space-y-0.5 text-muted-foreground">
+                            <p className="text-base font-bold text-foreground">{src.temperature}°C <span className="text-xs font-normal text-muted-foreground">({src.condition})</span></p>
+                            <p>Humidity: {src.humidity}% · Wind: {src.wind_speed} km/h</p>
+                            <p className="text-[10px]">Observed: {formatTimestamp(src.observed_at)}</p>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-muted-foreground">{src.error || src.note || "Provider unavailable or API key not configured."}</p>
+                        )}
+                      </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Values are shown raw and unadjusted from each provider. Differences of 1–2°C are normal across weather models.
+                  </p>
+                </>
+              ) : null}
+            </div>
+          )}
 
           {/* Current Conditions Card */}
           <div className="agri-gradient-warm rounded-2xl p-4 sm:p-6 md:p-8 text-primary-foreground grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 shadow-md">
@@ -797,7 +972,18 @@ const Weather = () => {
             )}
           </div>
         </>
-      ) : null}
+      ) : (
+        <div className="bg-card rounded-xl p-8 text-center card-shadow border border-border space-y-3">
+          <MapPin className="w-8 h-8 mx-auto text-primary" />
+          <p className="text-foreground font-medium">Location Needed for Live Weather</p>
+          <p className="text-muted-foreground text-sm max-w-md mx-auto">
+            Allow browser GPS permission, or search your village/city or choose a state above so we never display weather for the wrong place.
+          </p>
+          <Button onClick={requestCurrentLocation} className="text-xs gap-1.5">
+            <Navigation className="w-3.5 h-3.5" /> Detect My Exact Location
+          </Button>
+        </div>
+      )}
     </div>
   );
 };

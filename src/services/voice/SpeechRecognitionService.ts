@@ -5,7 +5,7 @@ export type RecognitionState = "idle" | "listening" | "processing" | "error";
 
 export interface SpeechRecognitionCallbacks {
   onStateChange: (state: RecognitionState) => void;
-  onTranscript: (transcript: string, isFinal: boolean) => void;
+  onTranscript: (transcript: string, isFinal: boolean, alternatives?: string[]) => void;
   onError: (errorMessage: string, errorCode: string) => void;
   onEnd: () => void;
 }
@@ -55,11 +55,18 @@ export class SpeechRecognitionService {
       this.resetSilenceTimer();
       let interim = "";
       let final = "";
+      const alternatives: string[] = [];
 
       for (let i = event.resultIndex; i < event.results.length; ++i) {
         const item = event.results[i];
         if (item.isFinal) {
           final += item[0].transcript;
+          for (let j = 0; j < item.length; j++) {
+            const alt = item[j]?.transcript?.trim();
+            if (alt && !alternatives.includes(alt)) {
+              alternatives.push(alt);
+            }
+          }
         } else {
           interim += item[0].transcript;
         }
@@ -69,7 +76,7 @@ export class SpeechRecognitionService {
       const isFinal = Boolean(final);
 
       if (text) {
-        this.callbacks.onTranscript?.(text, isFinal);
+        this.callbacks.onTranscript?.(text, isFinal, alternatives);
       }
 
       if (isFinal) {
@@ -145,6 +152,10 @@ export class SpeechRecognitionService {
 
   public setLanguage(lang: "en" | "te") {
     this.currentLanguage = lang;
+  }
+
+  public getActiveLocale(): "en-IN" | "te-IN" {
+    return this.currentLanguage === "te" ? "te-IN" : "en-IN";
   }
 
   public setCallbacks(callbacks: Partial<SpeechRecognitionCallbacks>) {

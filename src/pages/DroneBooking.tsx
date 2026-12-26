@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   ArrowRight,
   Calendar,
   CheckCircle2,
@@ -18,6 +19,7 @@ import {
   MapPin,
   Phone,
   Plane,
+  RefreshCw,
   Sparkles,
   XCircle,
 } from "lucide-react";
@@ -47,6 +49,8 @@ interface SprayBooking {
   preferred_time: string;
   field_location: string;
   additional_notes?: string;
+  rejection_reason?: string;
+  cancellation_reason?: string;
   provider_id: string;
   provider_name: string;
   provider_phone: string;
@@ -94,9 +98,11 @@ const getStatusBadge = (status: string) => {
 const DroneBooking = () => {
   const { user } = useAuth();
   const todayDateStr = getTodayKolkataString();
+  const [allProviders, setAllProviders] = useState<Provider[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [bookings, setBookings] = useState<SprayBooking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Form Fields - Default to today or tomorrow
@@ -120,53 +126,53 @@ const DroneBooking = () => {
   }
 
   const fetchData = async () => {
+    setApiError(null);
+    const errors: string[] = [];
     try {
-      // 1. Fetch Spray Providers
-      const serviceTypeFilter = sprayType === "Drone Spray" ? "Drone" : "Pump";
-      const providersRes = await fetch(`${API_BASE}/spray-providers?service_type=${serviceTypeFilter}`);
-      let providerList: Provider[] = [];
-      if (providersRes.ok) {
-        providerList = await providersRes.json();
+      // 1. Fetch ALL spray providers (Drone + Pump) so UI filters accurately and voice sees every operator
+      let loadedProviders: Provider[] = [];
+      try {
+        const providersRes = await fetch(`${API_BASE}/spray-providers`);
+        if (!providersRes.ok) {
+          throw new Error(`Providers HTTP ${providersRes.status}`);
+        }
+        const rawProviders = await providersRes.json();
+        loadedProviders = Array.isArray(rawProviders) ? rawProviders : [];
+      } catch (pErr: any) {
+        errors.push(`Could not load spray providers (${pErr?.message || "network error"}).`);
       }
 
-      if (providerList.length === 0) {
-        providerList = [
-          {
-            id: "provider-sp-101",
-            provider_name: "AgriFly Precision Drones",
-            service_type: "Drone",
-            phone: "+91 98765 43210",
-            rate_per_acre: 550.0,
-            service_region: "Andhra Pradesh",
-            is_available: true,
-            rating: 4.9
-          },
-          {
-            id: "provider-sp-102",
-            provider_name: "Kisan Motorized Heavy Spray Services",
-            service_type: "Pump",
-            phone: "+91 98123 45678",
-            rate_per_acre: 350.0,
-            service_region: "Andhra Pradesh",
-            is_available: true,
-            rating: 4.7
-          }
-        ];
-      }
-      setProviders(providerList);
-      if (providerList.length > 0 && !selectedProviderId) {
-        setSelectedProviderId(providerList[0].id);
+      setAllProviders(loadedProviders);
+      const serviceTypeFilter = sprayType === "Drone Spray" ? "Drone" : "Pump";
+      const filteredProviders = loadedProviders.filter((p) =>
+        String(p.service_type || "").toLowerCase().includes(serviceTypeFilter.toLowerCase())
+      );
+      setProviders(filteredProviders);
+      if (filteredProviders.length > 0 && !filteredProviders.some((p) => p.id === selectedProviderId)) {
+        setSelectedProviderId(filteredProviders[0].id);
+      } else if (filteredProviders.length === 0) {
+        setSelectedProviderId("");
       }
 
       // 2. Fetch Farmer Bookings
-      const farmerId = user?.id || "farmer-demo-1";
-      const bookingsRes = await fetch(`${API_BASE}/drone-bookings?farmer_id=${farmerId}`);
-      if (bookingsRes.ok) {
+      try {
+        const farmerId = user?.id || "farmer-demo-1";
+        const bookingsRes = await fetch(`${API_BASE}/drone-bookings?farmer_id=${farmerId}`);
+        if (!bookingsRes.ok) {
+          throw new Error(`Bookings HTTP ${bookingsRes.status}`);
+        }
         const bookingsList = await bookingsRes.json();
         setBookings(Array.isArray(bookingsList) ? bookingsList : []);
+      } catch (bErr: any) {
+        errors.push(`Could not load your bookings (${bErr?.message || "network error"}).`);
       }
-    } catch (err) {
+
+      if (errors.length > 0) {
+        setApiError(errors.join(" "));
+      }
+    } catch (err: any) {
       console.error("fetchData error in DroneBooking:", err);
+      setApiError(err?.message || "Failed to load spraying data.");
     } finally {
       setLoading(false);
     }
@@ -200,31 +206,76 @@ const DroneBooking = () => {
       }
     };
 
+    const handleVoiceRefresh = () => {
+      fetchData();
+    };
+
+    const handleVoiceFill = (event: any) => {
+      const d = event?.detail || {};
+      if (d.spray_type) setSprayType(d.spray_type);
+      if (d.crop) setCrop(d.crop);
+      if (d.field_area) setFieldArea(String(d.field_area));
+      if (d.booking_date) setBookingDate(d.booking_date);
+      if (d.preferred_time) setPreferredTime(d.preferred_time);
+      if (d.field_location) setFieldLocation(d.field_location);
+      if (d.provider_id) setSelectedProviderId(d.provider_id);
+      if (d.additional_notes) setAdditionalNotes(d.additional_notes);
+    };
+
     window.addEventListener("supabase_db_change", handleDbChange);
+    window.addEventListener("agrosmart_voice_refresh", handleVoiceRefresh);
+    window.addEventListener("agrosmart_voice_fill_booking", handleVoiceFill);
     return () => {
       window.removeEventListener("supabase_db_change", handleDbChange);
+      window.removeEventListener("agrosmart_voice_refresh", handleVoiceRefresh);
+      window.removeEventListener("agrosmart_voice_fill_booking", handleVoiceFill);
     };
   }, [user, sprayType]);
 
-  // Publish live booking form & status data for dynamic Voice Assistant screen access
+  // Publish live providers, bookings, rejected reasons, and form state for Voice Assistant screen access
   useEffect(() => {
     const pendingCount = bookings.filter((b) => b.status?.toUpperCase() === "PENDING").length;
     const completedCount = bookings.filter((b) => b.status?.toUpperCase() === "COMPLETED").length;
-    const rejectedCount = bookings.filter((b) =>
+    const rejectedRecords = bookings.filter((b) =>
       ["REJECTED", "CANCELLED"].includes(String(b.status || "").toUpperCase())
-    ).length;
+    );
     contextService.setScreenData("droneBooking", {
       bookings,
+      allRecords: bookings,
+      visibleRecords: providers,
+      providers,
+      allProviders,
+      rejectedRecords,
       pendingCount,
       completedCount,
-      rejectedCount,
+      rejectedCount: rejectedRecords.length,
       sprayType,
       crop,
       fieldArea,
+      bookingDate,
+      preferredTime,
+      fieldLocation,
       estimatedCost,
+      selectedItem: selectedProvider || null,
       selectedProviderName: selectedProvider?.provider_name || null,
+      filters: { sprayType },
+      availableActions: ["list_drones", "compare_drones", "book_drone", "cancel_booking", "open_history"],
+      apiError,
     });
-  }, [bookings, sprayType, crop, fieldArea, estimatedCost, selectedProvider]);
+  }, [
+    bookings,
+    providers,
+    allProviders,
+    sprayType,
+    crop,
+    fieldArea,
+    bookingDate,
+    preferredTime,
+    fieldLocation,
+    estimatedCost,
+    selectedProvider,
+    apiError,
+  ]);
 
   const handleSubmitBooking = async () => {
     if (!fieldArea || parseFloat(fieldArea) <= 0) {
@@ -312,6 +363,19 @@ const DroneBooking = () => {
           </Link>
         </Button>
       </div>
+
+      {/* API error banner with Retry */}
+      {apiError && (
+        <div className="p-4 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{apiError}</span>
+          </div>
+          <Button size="sm" variant="outline" onClick={fetchData} className="self-start sm:self-auto shrink-0 gap-1.5 border-destructive/40 text-destructive hover:bg-destructive/10">
+            <RefreshCw className="w-3.5 h-3.5" /> Retry
+          </Button>
+        </div>
+      )}
 
       {/* Booking Form */}
       <Card className="w-full">
@@ -424,7 +488,12 @@ const DroneBooking = () => {
 
           {/* Provider Selection */}
           <div className="space-y-2 pt-2">
-            <Label className="font-bold text-foreground">Select Service Provider *</Label>
+            <Label className="font-bold text-foreground">Select Service Provider * ({providers.length})</Label>
+            {providers.length === 0 ? (
+              <div className="p-4 rounded-lg border border-dashed border-border text-xs text-muted-foreground">
+                No verified {sprayType === "Drone Spray" ? "drone" : "pump"} spray providers returned by the server yet.
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
               {providers.map((p) => (
                 <div
@@ -439,16 +508,19 @@ const DroneBooking = () => {
                   <div>
                     <p className="font-semibold text-sm text-foreground">{p.provider_name}</p>
                     <p className="text-xs text-muted-foreground">
-                      Service: <span className="font-medium text-foreground">{p.service_type}</span> • Rating: ★ {p.rating}
+                      Service: <span className="font-medium text-foreground">{p.service_type}</span> • {p.service_region} • Rating: ★ {p.rating}
                     </p>
                   </div>
                   <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-start gap-1">
                     <p className="font-bold text-primary text-sm">₹{p.rate_per_acre} <span className="text-xs text-muted-foreground font-normal">/ acre</span></p>
-                    <Badge variant="outline" className="text-[10px]">Verified Operator</Badge>
+                    <Badge variant="outline" className="text-[10px]">
+                      {p.is_available === false ? "Unavailable" : "Verified Operator"}
+                    </Badge>
                   </div>
                 </div>
               ))}
             </div>
+            )}
           </div>
 
           {/* Cost Summary Box */}
@@ -504,6 +576,12 @@ const DroneBooking = () => {
               <span className="text-xs font-bold text-primary">
                 {latestBooking.field_area} Acres · ₹{Number(latestBooking.estimated_cost || 0).toLocaleString("en-IN")}
               </span>
+              {(latestBooking.rejection_reason || latestBooking.cancellation_reason) && (
+                <span className="text-xs text-destructive bg-destructive/10 px-2.5 py-1 rounded border border-destructive/20">
+                  {latestBooking.status?.toUpperCase() === "REJECTED" ? "Rejection reason: " : "Cancellation reason: "}
+                  {latestBooking.rejection_reason || latestBooking.cancellation_reason}
+                </span>
+              )}
             </div>
 
             <Button asChild variant="outline" size="sm" className="self-start lg:self-auto shrink-0 gap-1.5">

@@ -5,6 +5,7 @@ export interface CurrentWeather {
   humidity: number;
   wind_speed: number;
   feels_like: number;
+  precipitation?: number;
   weather_code: number;
   condition: string;
 }
@@ -33,13 +34,38 @@ export interface LocationDetails {
   detection_mode?: "exact_gps" | "manual";
   verified?: boolean;
   updated_at?: string;
+  timezone?: string;
 }
 
 export interface WeatherData {
   location: LocationDetails;
   current: CurrentWeather;
   forecast: ForecastDay[];
-  source?: "open-meteo" | "backend";
+  source?: string;
+  observed_at?: string;
+  fetched_at?: string;
+  timezone?: string;
+  cached?: boolean;
+}
+
+export interface WeatherSourceReading {
+  provider: string;
+  temperature?: number;
+  humidity?: number;
+  wind_speed?: number;
+  condition?: string;
+  observed_at?: string;
+  fetched_at?: string;
+  unavailable?: boolean;
+  note?: string;
+  error?: string;
+}
+
+export interface WeatherComparison {
+  location: string;
+  coordinates: { lat: number; lon: number };
+  temperature_difference_c: number | null;
+  sources: WeatherSourceReading[];
 }
 
 export const LAST_LOCATION_STORAGE_KEY = "agrosmart_last_location";
@@ -93,7 +119,13 @@ export function wmoCodeToConditionTe(code: number): string {
   return "స్పష్టంగా ఉంది";
 }
 
-export function saveLastLocation(loc: { lat?: number; lon?: number; region?: string; formatted_location?: string }) {
+export function saveLastLocation(loc: {
+  lat?: number;
+  lon?: number;
+  region?: string;
+  formatted_location?: string;
+  mode?: "exact_gps" | "manual";
+}) {
   try {
     localStorage.setItem(LAST_LOCATION_STORAGE_KEY, JSON.stringify({ ...loc, saved_at: Date.now() }));
   } catch {
@@ -101,7 +133,14 @@ export function saveLastLocation(loc: { lat?: number; lon?: number; region?: str
   }
 }
 
-export function getSavedLastLocation(): { lat?: number; lon?: number; region?: string; formatted_location?: string } | null {
+export function getSavedLastLocation(): {
+  lat?: number;
+  lon?: number;
+  region?: string;
+  formatted_location?: string;
+  mode?: "exact_gps" | "manual";
+  saved_at?: number;
+} | null {
   try {
     const raw = localStorage.getItem(LAST_LOCATION_STORAGE_KEY);
     if (!raw) return null;
@@ -110,6 +149,19 @@ export function getSavedLastLocation(): { lat?: number; lon?: number; region?: s
   } catch {
     return null;
   }
+}
+
+export function getLastLocationIfFresh(maxAgeMs = 30 * 60 * 1000) {
+  const saved = getSavedLastLocation();
+  if (!saved || typeof saved.saved_at !== "number") return null;
+  if (Date.now() - saved.saved_at > maxAgeMs) return null;
+  if (
+    (typeof saved.lat === "number" && typeof saved.lon === "number") ||
+    Boolean(saved.region?.trim())
+  ) {
+    return saved;
+  }
+  return null;
 }
 
 async function fetchWithTimeout(url: string, init?: RequestInit, ms = 7000): Promise<Response> {
@@ -213,17 +265,21 @@ export async function fetchLiveWeather(params: {
   lat?: number;
   lon?: number;
   region?: string;
+  forceRefresh?: boolean;
 }): Promise<WeatherData> {
   let lat = params.lat;
   let lon = params.lon;
   let detectionMode: "exact_gps" | "manual" = "manual";
   let geoDetails: Partial<LocationDetails> = {};
 
-  if (typeof lat === "number" && typeof lon === "number") {
+  if (typeof lat === "number" && typeof lon === "number" && Number.isFinite(lat) && Number.isFinite(lon)) {
     detectionMode = "exact_gps";
     geoDetails = await reverseGeocodeCoords(lat, lon);
   } else {
-    const query = params.region?.trim() || "Andhra Pradesh";
+    const query = params.region?.trim();
+    if (!query) {
+      throw new Error("Location is required. Allow GPS access or search your village, city, or district.");
+    }
     const resolved = await geocodeRegion(query);
     if (resolved) {
       lat = resolved.lat;
@@ -236,13 +292,18 @@ export async function fetchLiveWeather(params: {
 
   // Primary: Open-Meteo live keyless forecast
   try {
+    const cacheBust = params.forceRefresh ? `&_t=${Date.now()}` : "";
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
+      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m` +
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max` +
-      `&timezone=auto&forecast_days=5`;
+      `&timezone=auto&forecast_days=5${cacheBust}`;
 
-    const res = await fetchWithTimeout(url, undefined, 7000);
+    const res = await fetchWithTimeout(
+      url,
+      params.forceRefresh ? { cache: "no-store" } : undefined,
+      7000
+    );
     if (!res.ok) throw new Error(`Open-Meteo returned HTTP ${res.status}`);
     const data = await res.json();
 
@@ -251,11 +312,13 @@ export async function fetchLiveWeather(params: {
     }
 
     const code = Number(data.current.weather_code ?? 0);
-    const updatedIso = new Date().toISOString();
+    const fetchedIso = new Date().toISOString();
+    const observedAt = typeof data.current.time === "string" ? data.current.time : fetchedIso;
+    const timezone = typeof data.timezone === "string" ? data.timezone : undefined;
     const formatted =
       geoDetails.formatted_location ||
       geoDetails.name ||
-      params.region ||
+      params.region?.trim() ||
       `${lat.toFixed(3)}, ${lon.toFixed(3)}`;
 
     const forecast: ForecastDay[] = Array.isArray(data.daily?.time)
@@ -287,37 +350,50 @@ export async function fetchLiveWeather(params: {
         longitude: lon,
         detection_mode: detectionMode,
         verified: Boolean(geoDetails.verified),
-        updated_at: updatedIso,
+        updated_at: fetchedIso,
+        timezone,
       },
       current: {
         temperature: Math.round(Number(data.current.temperature_2m) * 10) / 10,
         humidity: Math.round(Number(data.current.relative_humidity_2m ?? 0)),
         wind_speed: Math.round(Number(data.current.wind_speed_10m ?? 0) * 10) / 10,
         feels_like: Math.round(Number(data.current.apparent_temperature ?? data.current.temperature_2m) * 10) / 10,
+        precipitation: Math.round(Number(data.current.precipitation ?? 0) * 10) / 10,
         weather_code: code,
         condition: wmoCodeToCondition(code),
       },
       forecast,
       source: "open-meteo",
+      observed_at: observedAt,
+      fetched_at: fetchedIso,
+      timezone,
+      cached: false,
     };
 
-    saveLastLocation({ lat, lon, region: params.region, formatted_location: formatted });
+    saveLastLocation({
+      lat,
+      lon,
+      region: params.region?.trim(),
+      formatted_location: formatted,
+      mode: detectionMode,
+    });
     return payload;
   } catch (meteoErr) {
     console.warn("Open-Meteo fetch failed, trying backend /api/weather:", meteoErr);
   }
 
   // Secondary fallback: backend endpoint (only accepted if valid numeric payload)
+  const bodyPayload =
+    detectionMode === "exact_gps"
+      ? { lat, lon, force_refresh: Boolean(params.forceRefresh) }
+      : { region: params.region?.trim(), force_refresh: Boolean(params.forceRefresh) };
+
   const backendRes = await fetchWithTimeout(
     `${API_BASE}/weather`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(
-        detectionMode === "exact_gps"
-          ? { lat, lon }
-          : { region: params.region?.trim() || "Andhra Pradesh" }
-      ),
+      body: JSON.stringify(bodyPayload),
     },
     7000
   );
@@ -340,12 +416,39 @@ export async function fetchLiveWeather(params: {
     throw new Error("Live weather API is unreachable right now");
   }
 
+  const fetchedIso = backendData.fetched_at || new Date().toISOString();
   saveLastLocation({
     lat: backendData.location?.latitude ?? lat,
     lon: backendData.location?.longitude ?? lon,
-    region: params.region,
+    region: params.region?.trim(),
     formatted_location: backendData.location?.formatted_location || backendData.location?.name,
+    mode: detectionMode,
   });
 
-  return { ...backendData, source: "backend" };
+  return {
+    ...backendData,
+    source: backendData.source || "backend",
+    observed_at: backendData.observed_at || backendData.location?.updated_at || fetchedIso,
+    fetched_at: fetchedIso,
+  };
+}
+
+/**
+ * Compares raw, unadjusted readings from independent weather providers (Open-Meteo vs OpenWeatherMap)
+ * via backend /api/weather/compare so differences are transparently reported.
+ */
+export async function compareWeatherSources(lat: number, lon: number): Promise<WeatherComparison> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/weather/compare`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lat, lon }),
+    },
+    8000
+  );
+  if (!res.ok) {
+    throw new Error(`Source comparison endpoint unavailable (HTTP ${res.status})`);
+  }
+  return (await res.json()) as WeatherComparison;
 }

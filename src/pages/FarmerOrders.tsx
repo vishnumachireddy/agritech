@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Package, User, Wheat, IndianRupee, CheckCircle, XCircle, Truck, Box, MapPin, Navigation } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 const STATUS_FLOW = ["pending", "accepted", "packed", "out_for_delivery", "delivered"];
 
@@ -53,12 +54,8 @@ const FarmerOrders = () => {
         if (allRes.ok) {
           const allOrders = await allRes.json();
           if (Array.isArray(allOrders)) {
-            data = allOrders.filter(
-              (o: any) => o.farmer_id === user.id || o.farmer_id === "farmer-demo-1" || !o.farmer_id
-            );
-            if (data.length === 0 && allOrders.length > 0) {
-              data = allOrders;
-            }
+            // Strict owner scoping — NEVER leak another farmer's orders
+            data = allOrders.filter((o: any) => o.farmer_id === user.id);
           }
         }
       }
@@ -66,16 +63,16 @@ const FarmerOrders = () => {
       if (Array.isArray(data) && data.length > 0) {
         setOrders(
           data.map((o) => ({
-            id: o.id || "ord-801",
-            consumer_id: o.consumer_id || o.customer_id || "cons-101",
+            id: o.id,
+            consumer_id: o.consumer_id || o.customer_id || "",
             farmer_id: o.farmer_id || user.id,
-            crop_name: o.crop_name || "Organic Crop",
-            quantity: o.quantity || 50,
-            price_per_kg: o.price_per_kg || 50,
-            total_price: o.total_price || 2500,
+            crop_name: o.crop_name || "Unnamed Crop",
+            quantity: o.quantity ?? 0,
+            price_per_kg: o.price_per_kg ?? 0,
+            total_price: o.total_price ?? 0,
             status: o.status || "pending",
-            created_at: o.created_at || new Date().toISOString(),
-            consumer_name: o.consumer_name || "Verified Buyer",
+            created_at: o.created_at || "",
+            consumer_name: o.consumer_name || "Buyer",
           }))
         );
       } else {
@@ -87,6 +84,26 @@ const FarmerOrders = () => {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const rejectedRecords = orders.filter((o) =>
+      ["rejected", "cancelled"].includes(String(o.status || "").toLowerCase())
+    );
+    contextService.setScreenData("farmerOrders", {
+      allRecords: orders,
+      visibleRecords: orders,
+      rejectedRecords,
+      availableActions: ["accept_order", "pack_order", "dispatch_order", "deliver_order"],
+    });
+  }, [orders]);
+
+  useEffect(() => {
+    const onVoiceRefresh = () => {
+      fetchOrders();
+    };
+    window.addEventListener("agrosmart_voice_refresh", onVoiceRefresh);
+    return () => window.removeEventListener("agrosmart_voice_refresh", onVoiceRefresh);
+  }, [user]);
 
   useEffect(() => {
     fetchOrders();

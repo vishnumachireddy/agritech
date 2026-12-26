@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 interface RegionDemand {
   name: string;
@@ -97,6 +98,19 @@ const DemandSupply = () => {
   const [editingCrop, setEditingCrop] = useState<any | null>(null);
   const [editQty, setEditQty] = useState("");
   const [updatingCropQty, setUpdatingCropQty] = useState(false);
+
+  useEffect(() => {
+    contextService.setScreenData("demandSupply", {
+      activeTab: tab,
+      allRecords: myCrops,
+      visibleRecords: tab === "production" ? myCrops : tab === "market_demand" ? marketDemands : tab === "regions" ? regions : buyers,
+      marketDemands,
+      regions,
+      buyers,
+      selectedItem: selectedDemand || editingCrop || null,
+      availableActions: ["publish_production", "view_market_demand", "commit_quantity"],
+    });
+  }, [tab, myCrops, marketDemands, regions, buyers, selectedDemand, editingCrop]);
 
   const fetchData = async () => {
     setLoading(true);

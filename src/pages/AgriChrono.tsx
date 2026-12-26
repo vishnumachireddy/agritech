@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
+import { contextService } from "@/services/voice/ContextService";
 
 interface TimelineStage {
     id: number;
@@ -109,6 +110,19 @@ const AgriChrono = () => {
     const [region, setRegion] = useState(CROPS[0].region);
     const [isActive, setIsActive] = useState(false);
     const [currentProgress, setCurrentProgress] = useState(0);
+
+    useEffect(() => {
+        const cropObj = CROPS.find((c) => c.id === selectedCrop);
+        contextService.setScreenData("agriChrono", {
+            selectedCrop: cropObj?.name || selectedCrop,
+            region,
+            sowingDate,
+            isActive,
+            currentProgress,
+            stages: STAGES_TEMPLATE.map((s) => ({ title: s.title, durationDays: s.durationDays })),
+            availableActions: ["select_crop", "set_sowing_date", "start_lifecycle_timeline"],
+        });
+    }, [selectedCrop, region, sowingDate, isActive, currentProgress]);
 
     const handleStart = () => {
         setIsActive(true);

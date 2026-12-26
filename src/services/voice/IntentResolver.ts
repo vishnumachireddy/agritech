@@ -1,22 +1,43 @@
 // Intent Resolver for AgroSmart AI Voice Assistant
-// Multi-tier reasoning: Local deterministic matching for live database queries,
-// tool dispatch for read-only & consequential workflows with two-stage confirmation,
-// and Groq LLM fallback for general farming advice.
+// Handles English, Telugu Unicode, Tenglish (romanized Telugu), and mixed-language commands.
+// Features:
+// - Sticky language switching & uncertain-language clarification prompt
+// - Full multi-step conversational memory & slot filling (drone booking, marketplace order, crop plan)
+// - Ordinal & entity reference resolution ("second drone", "rendava", "that crop", "all rejected")
+// - ALL-records retrieval (never truncates crops/drones/rejected items to 1)
+// - Strict confirmation gate before booking/ordering/cancelling/updating status
+// - Grounded Groq fallback via POST /api/voice/assist (never fabricates answers)
 
-import { findRouteByQuery, RouteEntry } from "./RouteRegistry";
-import { actionRegistry, PendingAction, ActionResult } from "./ActionRegistry";
+import { findRouteByQuery } from "./RouteRegistry";
+import { actionRegistry, PendingAction, VoiceCardType } from "./ActionRegistry";
 import { contextService } from "./ContextService";
-import { API_BASE } from "@/config";
+import { conversationState } from "./ConversationState";
+import {
+  detectLanguage,
+  detectLanguageSwitchCommand,
+  isCancelUtterance,
+  isConfirmUtterance,
+  parseAreaHint,
+  parseCropHint,
+  parseDateHint,
+  parseOrdinal,
+  parseQuantityHint,
+  parseTimeSlotHint,
+} from "./LanguageService";
 
 export type IntentType =
   | "navigate"
+  | "navigate_back"
   | "control_stop"
   | "control_repeat"
   | "control_language"
-  | "control_mute"
+  | "control_clarify_language"
   | "explain_page"
   | "query_weather"
   | "query_prices"
+  | "query_drones"
+  | "query_bookings"
+  | "query_bookings_rejected"
   | "query_orders_active"
   | "query_orders_pending"
   | "query_orders_rejected"
@@ -25,7 +46,13 @@ export type IntentType =
   | "query_bulk_progress"
   | "query_bulk_remaining"
   | "query_schemes"
+  | "query_scan_result"
+  | "query_farmers"
+  | "query_crop_plan"
+  | "slot_fill_prompt"
   | "initiate_booking"
+  | "initiate_cancel_booking"
+  | "initiate_place_order"
   | "initiate_status_update"
   | "confirm_action"
   | "cancel_action"
@@ -35,191 +62,759 @@ export interface ResolvedIntent {
   type: IntentType;
   spokenResponseEn: string;
   spokenResponseTe: string;
+  effectiveLanguage: "en" | "te";
   targetPath?: string;
   pendingAction?: PendingAction | null;
   executedData?: any;
-  cardType?: "orders_list" | "order_summary" | "bulk_progress" | "weather" | "price_list" | "schemes";
+  cardType?: VoiceCardType;
   cardData?: any;
 }
 
-export class IntentResolver {
-  private lastContextSubject: "orders" | "bulk_orders" | "weather" | null = null;
+export interface ResolveContext {
+  currentPath: string;
+  language: "en" | "te";
+  userRole?: string;
+  userId?: string;
+  userName?: string;
+  userEmail?: string;
+  userPhone?: string;
+  userRegion?: string;
+  pendingAction?: PendingAction | null;
+}
 
-  /**
-   * Resolves a raw spoken user command into a structured action intent using live application data.
-   */
-  public async resolve(
-    rawText: string,
-    context: {
-      currentPath: string;
-      language: "en" | "te";
-      userRole?: string;
-      userId?: string;
-      userName?: string;
-      pendingAction?: PendingAction | null;
-    }
+export class IntentResolver {
+  private buildMissingDronePrompt(missing: string[], lang: "en" | "te", slots: Record<string, any>) {
+    const labelMap: Record<string, { en: string; te: string }> = {
+      provider: { en: "which drone/spray operator", te: "ఏ డ్రోన్/స్ప్రే ఆపరేటర్" },
+      crop: { en: "crop name", te: "పంట పేరు" },
+      fieldArea: { en: "field area in acres", te: "ఎన్ని ఎకరాలు" },
+      bookingDate: { en: "preferred date (e.g., today, tomorrow, or YYYY-MM-DD)", te: "ఏ తేదీ (ఈరోజు/రేపు)" },
+      preferredTime: { en: "time slot (morning, mid-day, or evening)", te: "సమయం (ఉదయం/మధ్యాహ్నం/సాయంత్రం)" },
+      fieldLocation: { en: "farm location/village", te: "పొలం స్థలం/గ్రామం" },
+      contactNumber: { en: "contact phone number", te: "ఫోన్ నంబర్" },
+    };
+    const missingEn = missing.map((m) => labelMap[m]?.en || m).join(", ");
+    const missingTe = missing.map((m) => labelMap[m]?.te || m).join(", ");
+    const captured = slots.provider?.provider_name
+      ? `Selected operator: ${slots.provider.provider_name}. `
+      : "";
+    return {
+      en: `${captured}Before submitting your booking, please provide: ${missingEn}.`,
+      te: `${slots.provider?.provider_name ? `ఎంచుకున్న ఆపరేటర్: ${slots.provider.provider_name}. ` : ""}బుకింగ్ పూర్తి చేయడానికి దయచేసి ఈ వివరాలు చెప్పండి: ${missingTe}.`,
+    };
+  }
+
+  private async tryAdvanceDroneBookingFlow(
+    text: string,
+    slots: Record<string, any>,
+    ctx: ResolveContext,
+    replyLang: "en" | "te"
   ): Promise<ResolvedIntent> {
+    if (isCancelUtterance(text) && !parseCropHint(text) && !parseAreaHint(text)) {
+      conversationState.clearFlow();
+      return {
+        type: "cancel_action",
+        effectiveLanguage: replyLang,
+        spokenResponseEn: "Drone booking flow cancelled.",
+        spokenResponseTe: "డ్రోన్ బుకింగ్ రద్దు చేయబడింది.",
+        pendingAction: null,
+      };
+    }
+
+    // Ensure providers loaded
+    let providers = conversationState.lastDroneProviders;
+    if (providers.length === 0) {
+      const fetched = await actionRegistry.fetchSprayProviders();
+      providers = fetched.providers;
+      conversationState.lastDroneProviders = providers;
+    }
+
+    if (!slots.provider) {
+      const ord = parseOrdinal(text);
+      if (ord !== null && providers.length > 0) {
+        const idx = ord === -1 ? providers.length - 1 : ord;
+        if (providers[idx]) {
+          slots.provider = providers[idx];
+          conversationState.selectedEntity = { type: "drone", item: providers[idx], index: idx };
+        }
+      } else {
+        const lower = text.toLowerCase();
+        const byName = providers.find((p) =>
+          lower.includes(String(p.provider_name || "").toLowerCase()) ||
+          String(p.provider_name || "").toLowerCase().split(" ").some((w: string) => w.length > 3 && lower.includes(w))
+        );
+        if (byName) slots.provider = byName;
+      }
+    }
+
+    const crop = parseCropHint(text);
+    if (crop) slots.crop = crop;
+    const area = parseAreaHint(text);
+    if (area) slots.fieldArea = area;
+    const date = parseDateHint(text);
+    if (date) slots.bookingDate = date;
+    const time = parseTimeSlotHint(text);
+    if (time) slots.preferredTime = time;
+
+    // Extract phone number if spoken/typed
+    const phoneMatch = text.match(/(?:\+91[\s-]?)?[6-9]\d{9}/);
+    if (phoneMatch) slots.contactNumber = phoneMatch[0];
+
+    // If user is specifically answering location prompt
+    const currentFlow = conversationState.getActiveFlow();
+    if (
+      currentFlow?.missing[0] === "fieldLocation" &&
+      !slots.fieldLocation &&
+      !crop &&
+      !area &&
+      !date &&
+      !time &&
+      text.trim().length >= 3
+    ) {
+      slots.fieldLocation = text.trim();
+    } else {
+      const locMatch = text.match(/\b(?:in|at|near|location)\s+([A-Za-z][A-Za-z\s,]{2,40})$/i);
+      if (locMatch?.[1]) slots.fieldLocation = locMatch[1].trim();
+    }
+
+    // Use authenticated user's profile values ONLY if genuinely present (never hardcoded fakes)
+    if (!slots.contactNumber && ctx.userPhone) slots.contactNumber = ctx.userPhone;
+    if (!slots.fieldLocation && ctx.userRegion) slots.fieldLocation = ctx.userRegion;
+
+    // Sync partially filled fields to the visible DroneBooking form when mounted
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("agrosmart_voice_fill_booking", {
+          detail: {
+            crop: slots.crop,
+            field_area: slots.fieldArea,
+            booking_date: slots.bookingDate,
+            preferred_time: slots.preferredTime,
+            field_location: slots.fieldLocation,
+            provider_id: slots.provider?.id,
+          },
+        })
+      );
+    }
+
+    const missing: string[] = [];
+    if (!slots.provider) missing.push("provider");
+    if (!slots.crop) missing.push("crop");
+    if (!slots.fieldArea) missing.push("fieldArea");
+    if (!slots.bookingDate) missing.push("bookingDate");
+    if (!slots.preferredTime) missing.push("preferredTime");
+    if (!slots.fieldLocation) missing.push("fieldLocation");
+    if (!slots.contactNumber) missing.push("contactNumber");
+
+    if (missing.length > 0) {
+      if (missing.includes("provider") && providers.length === 0) {
+        conversationState.clearFlow();
+        return {
+          type: "query_drones",
+          effectiveLanguage: replyLang,
+          spokenResponseEn:
+            "I couldn't retrieve any available drone or spray operators from the server right now. Please open Drone Booking and retry.",
+          spokenResponseTe:
+            "ప్రస్తుతం సర్వర్ నుండి డ్రోన్ లేదా స్ప్రే ఆపరేటర్ల వివరాలు రాలేదు. దయచేసి డ్రోన్ బుకింగ్ పేజీని తెరిచి మళ్లీ ప్రయత్నించండి.",
+        };
+      }
+      conversationState.startOrUpdateFlow("drone_booking", slots, missing);
+      const prompt = this.buildMissingDronePrompt(missing, replyLang, slots);
+      return {
+        type: "slot_fill_prompt",
+        effectiveLanguage: replyLang,
+        spokenResponseEn: prompt.en,
+        spokenResponseTe: prompt.te,
+        targetPath: "/farmer/spray-booking",
+        cardType: missing.includes("provider") ? "drones_list" : undefined,
+        cardData: missing.includes("provider") ? providers : undefined,
+      };
+    }
+
+    if (!ctx.userId) {
+      conversationState.clearFlow();
+      return {
+        type: "slot_fill_prompt",
+        effectiveLanguage: replyLang,
+        spokenResponseEn: "Please log in first before submitting a drone booking.",
+        spokenResponseTe: "డ్రోన్ బుకింగ్ చేయడానికి ముందు దయచేసి లాగిన్ అవ్వండి.",
+        targetPath: "/auth/login",
+      };
+    }
+
+    conversationState.clearFlow();
+    const pending = actionRegistry.prepareDroneBooking({
+      provider: slots.provider,
+      crop: slots.crop,
+      fieldArea: slots.fieldArea,
+      bookingDate: slots.bookingDate,
+      preferredTime: slots.preferredTime,
+      fieldLocation: slots.fieldLocation,
+      contactNumber: slots.contactNumber,
+      userId: ctx.userId,
+      userName: ctx.userName || "Farmer",
+      userEmail: ctx.userEmail,
+    });
+
+    return {
+      type: "initiate_booking",
+      effectiveLanguage: replyLang,
+      spokenResponseEn: pending.summaryEn,
+      spokenResponseTe: pending.summaryTe,
+      targetPath: "/farmer/spray-booking",
+      pendingAction: pending,
+    };
+  }
+
+  public async resolve(rawText: string, context: ResolveContext): Promise<ResolvedIntent> {
     const text = rawText.trim();
     const lower = text.toLowerCase();
-    const lang: "en" | "te" = /[\u0C00-\u0C7F]/.test(text) ? "te" : context.language;
 
-    // 1. Check for Pending Confirmation ("yes" / "confirm" / "సరే" vs "no" / "cancel" / "వద్దు")
+    // 0. Language Switch Commands (sticky!)
+    const switchTarget = detectLanguageSwitchCommand(text);
+    if (switchTarget) {
+      conversationState.setLanguageLock(switchTarget);
+      const msg =
+        switchTarget === "te"
+          ? "సరే, ఇకపై నేను తెలుగులో మాట్లాడతాను. మీకు ఏ విధంగా సహాయం చేయాలి?"
+          : "Okay, I will speak in English from now on. How can I help you?";
+      conversationState.addTurn("user", text);
+      conversationState.addTurn("assistant", msg);
+      return {
+        type: "control_language",
+        effectiveLanguage: switchTarget,
+        spokenResponseEn: msg,
+        spokenResponseTe: msg,
+        executedData: { targetLanguage: switchTarget },
+      };
+    }
+
+    // Detect input language (EN / TE / Tenglish / Mixed / Uncertain)
+    const detected = detectLanguage(text);
+
+    // If previous turn asked which language they prefer
+    if (conversationState.pendingLanguageQuestion) {
+      if (lower.includes("telugu") || text.includes("తెలుగు")) {
+        conversationState.setLanguageLock("te");
+        return {
+          type: "control_language",
+          effectiveLanguage: "te",
+          spokenResponseEn: "సరే, తెలుగులో మాట్లాడతాను. మీ ప్రశ్న అడగండి.",
+          spokenResponseTe: "సరే, తెలుగులో మాట్లాడతాను. మీ ప్రశ్న అడగండి.",
+          executedData: { targetLanguage: "te" },
+        };
+      }
+      if (lower.includes("english") || text.includes("ఇంగ్లీష్")) {
+        conversationState.setLanguageLock("en");
+        return {
+          type: "control_language",
+          effectiveLanguage: "en",
+          spokenResponseEn: "Okay, I will continue in English. How can I help?",
+          spokenResponseTe: "Okay, I will continue in English. How can I help?",
+          executedData: { targetLanguage: "en" },
+        };
+      }
+    }
+
+    const effectiveLang: "en" | "te" =
+      detected.mode === "te" || detected.mode === "tenglish" || detected.mode === "mixed"
+        ? "te"
+        : conversationState.languageLock || context.language;
+
+    if (detected.isAmbiguous && !context.pendingAction && !conversationState.getActiveFlow()) {
+      conversationState.pendingLanguageQuestion = true;
+      return {
+        type: "control_clarify_language",
+        effectiveLanguage: effectiveLang,
+        spokenResponseEn:
+          "Would you like me to speak in Telugu or English? (తెలుగులో మాట్లాడాలా లేక ఇంగ్లీష్‌లోనా?)",
+        spokenResponseTe:
+          "Would you like me to speak in Telugu or English? (తెలుగులో మాట్లాడాలా లేక ఇంగ్లీష్‌లోనా?)",
+      };
+    }
+
+    conversationState.addTurn("user", text);
+    const result = await this.routeIntent(text, lower, effectiveLang, context);
+    conversationState.addTurn(
+      "assistant",
+      result.effectiveLanguage === "te" ? result.spokenResponseTe : result.spokenResponseEn
+    );
+    return result;
+  }
+
+  private async routeIntent(
+    text: string,
+    lower: string,
+    lang: "en" | "te",
+    context: ResolveContext
+  ): Promise<ResolvedIntent> {
+    // 1. Pending Consequential Action Confirmation Gate
     if (context.pendingAction) {
-      const confirmKeywords = [
-        "yes", "confirm", "proceed", "okay", "ok", "do it", "sure", "accept",
-        "సరే", "ఖరారు", "అవును", "బుక్ చేయి", "ముందుకు సాగండి", "మార్చు"
-      ];
-      const cancelKeywords = [
-        "no", "cancel", "stop", "abort", "don't", "dont", "never mind",
-        "వద్దు", "రద్దు చేయి", "ఆపు"
-      ];
-
-      if (confirmKeywords.some((kw) => lower.includes(kw))) {
+      if (isConfirmUtterance(text)) {
         return {
           type: "confirm_action",
+          effectiveLanguage: lang,
           spokenResponseEn: "Executing verified action now...",
-          spokenResponseTe: "మీ అభ్యర్థనను ఖరారు చేస్తున్నాను...",
+          spokenResponseTe: "ధృవీకరించిన అభ్యర్థనను అమలు చేస్తున్నాను...",
           pendingAction: context.pendingAction,
         };
       }
-
-      if (cancelKeywords.some((kw) => lower.includes(kw))) {
+      if (isCancelUtterance(text)) {
+        conversationState.clearFlow();
         return {
           type: "cancel_action",
-          spokenResponseEn: "Action cancelled. Let me know if you need anything else.",
-          spokenResponseTe: "అభ్యర్థన రద్దు చేయబడింది. మీకు ఇంకేమైనా సహాయం కావాలంటే అడగండి.",
+          effectiveLanguage: lang,
+          spokenResponseEn: "Action cancelled. Nothing was submitted.",
+          spokenResponseTe: "అభ్యర్థన రద్దు చేయబడింది. ఏదీ సబ్మిట్ చేయబడలేదు.",
           pendingAction: null,
         };
       }
     }
 
-    // 2. Control: Stop Speaking
+    // 2. Active multi-step slot-filling flow continuation (e.g. "Tomorrow morning", "3 acres", "Rice")
+    const activeFlow = conversationState.getActiveFlow();
+    if (activeFlow?.type === "drone_booking") {
+      // Allow exiting the flow if the user explicitly asks to open another page/weather/stop
+      const wantsStop = /\b(stop|cancel|abort|never mind)\b/.test(lower) || /రద్దు|ఆపు/.test(text);
+      const wantsOtherModule =
+        /^(open|go to)\s+(weather|dashboard|scanner|orders|market)/i.test(lower);
+      if (wantsStop) {
+        conversationState.clearFlow();
+        return {
+          type: "cancel_action",
+          effectiveLanguage: lang,
+          spokenResponseEn: "Booking draft cancelled.",
+          spokenResponseTe: "బుకింగ్ డ్రాఫ్ట్ రద్దు చేయబడింది.",
+          pendingAction: null,
+        };
+      }
+      if (!wantsOtherModule) {
+        return await this.tryAdvanceDroneBookingFlow(text, { ...activeFlow.slots }, context, lang);
+      }
+      conversationState.clearFlow();
+    }
+
+    if (activeFlow?.type === "place_order") {
+      const qty = parseQuantityHint(text);
+      if (isCancelUtterance(text) && !qty) {
+        conversationState.clearFlow();
+        return {
+          type: "cancel_action",
+          effectiveLanguage: lang,
+          spokenResponseEn: "Order cancelled.",
+          spokenResponseTe: "ఆర్డర్ రద్దు చేయబడింది.",
+          pendingAction: null,
+        };
+      }
+      if (qty && activeFlow.slots.crop && context.userId) {
+        conversationState.clearFlow();
+        const pending = actionRegistry.preparePlaceOrder({
+          crop: activeFlow.slots.crop,
+          quantity: qty,
+          consumerId: context.userId,
+          consumerName: context.userName || "Buyer",
+        });
+        return {
+          type: "initiate_place_order",
+          effectiveLanguage: lang,
+          spokenResponseEn: pending.summaryEn,
+          spokenResponseTe: pending.summaryTe,
+          pendingAction: pending,
+        };
+      }
+    }
+
+    // 3. Control: Stop Speaking
     if (
       lower.includes("stop speaking") ||
       lower.includes("stop talking") ||
       lower.includes("be quiet") ||
-      lower.includes("shut up") ||
       lower.includes("ఆపు") ||
       lower.includes("మాట్లాడటం ఆపు")
     ) {
       return {
         type: "control_stop",
+        effectiveLanguage: lang,
         spokenResponseEn: "Stopped.",
         spokenResponseTe: "నిలిపివేయబడింది.",
       };
     }
 
-    // 3. Control: Repeat
+    // 4. Control: Repeat
     if (
-      lower.includes("repeat that") ||
-      lower.includes("say that again") ||
       lower.includes("repeat") ||
+      lower.includes("say that again") ||
+      lower.includes("malli cheppu") ||
       lower.includes("మళ్ళీ చెప్పు") ||
       lower.includes("మళ్లీ చెప్పు")
     ) {
       return {
         type: "control_repeat",
+        effectiveLanguage: lang,
         spokenResponseEn: "Repeating the last response.",
         spokenResponseTe: "చివరి సమాధానాన్ని మళ్లీ చెబుతున్నాను.",
       };
     }
 
-    // 4. Control: Language Switching
+    // 5. Navigation: Go back
     if (
-      lower.includes("switch to telugu") ||
-      lower.includes("speak in telugu") ||
-      lower.includes("change to telugu") ||
-      lower.includes("తెలుగులో మాట్లాడు") ||
-      lower.includes("తెలుగు భాష")
+      /\b(go back|previous page|navigate back|venakki vellu|venakki)\b/.test(lower) ||
+      /వెనక్కి వెళ్ళు|మునుపటి పేజీ/.test(text)
     ) {
       return {
-        type: "control_language",
-        spokenResponseEn: "భాషను తెలుగుకు మార్చాను. మీకు ఏ విధంగా సహాయపడగలను?",
-        spokenResponseTe: "భాషను తెలుగుకు మార్చాను. మీకు ఏ విధంగా సహాయపడగలను?",
-        executedData: { targetLanguage: "te" },
+        type: "navigate_back",
+        effectiveLanguage: lang,
+        spokenResponseEn: "Going back to the previous page.",
+        spokenResponseTe: "మునుపటి పేజీకి వెళ్తున్నాను.",
       };
     }
 
-    if (
-      lower.includes("switch to english") ||
-      lower.includes("speak in english") ||
-      lower.includes("change to english") ||
-      lower.includes("ఇంగ్లీష్")
-    ) {
-      return {
-        type: "control_language",
-        spokenResponseEn: "Switched to English. How can I help you?",
-        spokenResponseTe: "Switched to English. How can I help you?",
-        executedData: { targetLanguage: "en" },
-      };
-    }
-
-    // 5. Context: Live screen reading / Explain this page / What is showing here?
+    // 6. Live Screen Reading / Explain current page
     if (
       lower.includes("explain this page") ||
       lower.includes("where am i") ||
       lower.includes("what is this page") ||
-      lower.includes("help me understand") ||
+      lower.includes("what is displayed") ||
       lower.includes("what should i do next") ||
+      lower.includes("explain all these") ||
+      lower.includes("explain this table") ||
       lower.includes("on my screen") ||
       lower.includes("on screen") ||
       lower.includes("read this page") ||
       lower.includes("read screen") ||
       lower.includes("what is showing") ||
       lower.includes("current screen") ||
-      lower.includes("ఈ పేజీ గురించి") ||
-      lower.includes("ఈ పేజీలో") ||
+      lower.includes("ee page") ||
+      lower.includes("screen lo") ||
+      lower.includes("vivarinchu") ||
+      lower.includes("ఈ పేజీ") ||
       lower.includes("స్క్రీన్") ||
       lower.includes("ఇక్కడ ఏం") ||
       lower.includes("చదువు")
     ) {
-      const explanationEn = contextService.buildPageExplanation(context.currentPath, "en");
-      const explanationTe = contextService.buildPageExplanation(context.currentPath, "te");
       return {
         type: "explain_page",
-        spokenResponseEn: explanationEn,
-        spokenResponseTe: explanationTe,
+        effectiveLanguage: lang,
+        spokenResponseEn: contextService.buildPageExplanation(context.currentPath, "en"),
+        spokenResponseTe: contextService.buildPageExplanation(context.currentPath, "te"),
       };
     }
 
-    // 5b. Live Drone / Spray Booking History Query
+    // 7. Disease Detection Live Result Readback
+    if (
+      lower.includes("scan result") ||
+      lower.includes("disease result") ||
+      lower.includes("detected disease") ||
+      lower.includes("read scan") ||
+      lower.includes("diagnosis") ||
+      lower.includes("స్కాన్ ఫలితం") ||
+      lower.includes("వ్యాధి ఫలితం")
+    ) {
+      const scan = contextService.getScreenData<any>("cropScan");
+      if (!scan?.disease) {
+        return {
+          type: "query_scan_result",
+          effectiveLanguage: lang,
+          spokenResponseEn:
+            "No crop scan diagnosis is available yet. Open the Crop Scanner and upload or capture a leaf photo to run a scan.",
+          spokenResponseTe:
+            "ఇంకా పంట స్కాన్ ఫలితం అందుబాటులో లేదు. దయచేసి పంట స్కానర్ తెరిచి ఆకు ఫోటో అప్‌లోడ్ చేయండి.",
+        };
+      }
+      const recStr = Array.isArray(scan.recommendations)
+        ? scan.recommendations.join("; ")
+        : scan.recommendations || "";
+      return {
+        type: "query_scan_result",
+        effectiveLanguage: lang,
+        spokenResponseEn: `Scan result: ${scan.disease} (${scan.confidence}% confidence, ${scan.severity} severity).${recStr ? ` Recommendations: ${recStr}.` : ""}`,
+        spokenResponseTe: `స్కాన్ ఫలితం: ${scan.disease} వ్యాధి గుర్తించబడింది (నమ్మకం ${scan.confidence}%, తీవ్రత ${scan.severity}).${recStr ? ` సిఫార్సులు: ${recStr}.` : ""}`,
+        cardType: "scan_result",
+        cardData: scan,
+      };
+    }
+
+    // 8. Drone / Spray Providers — List ALL available drones, compare, select by ordinal
+    const asksListDrones =
+      (lower.includes("drone") || lower.includes("spray") || lower.includes("operator") || lower.includes("డ్రోన్")) &&
+      (lower.includes("available") ||
+        lower.includes("list") ||
+        lower.includes("show") ||
+        lower.includes("all") ||
+        lower.includes("compare") ||
+        lower.includes("anni") ||
+        lower.includes("cheppu") ||
+        lower.includes("unna") ||
+        lower.includes("అన్నీ") ||
+        lower.includes("అందుబాటులో") ||
+        lower.includes("చూపించు")) &&
+      !lower.includes("history") &&
+      !lower.includes("హిస్టరీ") &&
+      !lower.includes("చరిత్ర") &&
+      !lower.includes("rejected") &&
+      !lower.includes("తిరస్కరించిన") &&
+      !/\bbook\b/.test(lower);
+
+    if (asksListDrones) {
+      conversationState.lastSubject = "drones";
+      const wantDroneOnly = lower.includes("drone") && !lower.includes("pump");
+      const { providers, error } = await actionRegistry.fetchSprayProviders(
+        wantDroneOnly ? "Drone" : undefined
+      );
+      conversationState.lastDroneProviders = providers;
+
+      if (error) {
+        return {
+          type: "query_drones",
+          effectiveLanguage: lang,
+          spokenResponseEn: `I couldn't retrieve spray providers right now (${error}).`,
+          spokenResponseTe: `ప్రస్తుతం డ్రోన్/స్ప్రే ఆపరేటర్ల వివరాలు పొందలేకపోయాను (${error}).`,
+        };
+      }
+      if (providers.length === 0) {
+        return {
+          type: "query_drones",
+          effectiveLanguage: lang,
+          spokenResponseEn: "No drone or spray providers are currently available from the backend.",
+          spokenResponseTe: "ప్రస్తుతం అందుబాటులో ఉన్న డ్రోన్ లేదా స్ప్రే ఆపరేటర్లు ఎవరూ లేరు.",
+        };
+      }
+
+      const listEn = providers
+        .map(
+          (p: any, i: number) =>
+            `${i + 1}. ${p.provider_name} (${p.service_type}, ${p.service_region || "region not set"}, ₹${p.rate_per_acre}/acre, rating ${p.rating ?? "—"}, ${p.is_available === false ? "unavailable" : "available"})`
+        )
+        .join("; ");
+      return {
+        type: "query_drones",
+        effectiveLanguage: lang,
+        spokenResponseEn: `Found ${providers.length} available operator${providers.length > 1 ? "s" : ""}: ${listEn}. Say "book the first one" or "second drone book cheyyi" to start booking.`,
+        spokenResponseTe: `మొత్తం ${providers.length} ఆపరేటర్లు అందుబాటులో ఉన్నారు: ${listEn}. బుక్ చేయడానికి "మొదటిది బుక్ చేయి" లేదా "second drone book cheyyi" అని చెప్పండి.`,
+        cardType: "drones_list",
+        cardData: providers,
+      };
+    }
+
+    // 9. Rejected Drone/Spray Bookings + ACTUAL Rejection Reasons
+    if (
+      (lower.includes("drone") || lower.includes("booking") || lower.includes("spray") || lower.includes("request") || lower.includes("డ్రోన్") || lower.includes("బుకింగ్")) &&
+      (lower.includes("reject") || lower.includes("reason") || lower.includes("cancel") && lower.includes("list") || lower.includes("tiraskarinchina") || lower.includes("తిరస్కరించిన"))
+    ) {
+      conversationState.lastSubject = "bookings";
+      const bData = await actionRegistry.fetchDroneBookingsData(context.userId, context.userRole);
+      if (bData.error && bData.total === 0) {
+        return {
+          type: "query_bookings_rejected",
+          effectiveLanguage: lang,
+          spokenResponseEn: `Could not retrieve bookings (${bData.error}).`,
+          spokenResponseTe: `బుకింగ్‌ల వివరాలు పొందలేకపోయాను (${bData.error}).`,
+        };
+      }
+      if (bData.rejected === 0) {
+        return {
+          type: "query_bookings_rejected",
+          effectiveLanguage: lang,
+          spokenResponseEn: `You have 0 rejected or cancelled spray bookings out of ${bData.total} total bookings.`,
+          spokenResponseTe: `మొత్తం ${bData.total} బుకింగ్‌లలో తిరస్కరించినవి లేదా రద్దయినవి ఏవీ లేవు.`,
+        };
+      }
+      const details = bData.rejectedList
+        .map((r: any, i: number) => {
+          const reason =
+            r.rejection_reason ||
+            r.cancellation_reason ||
+            "no rejection reason recorded";
+          return `${i + 1}. ${r.booking_id || r.id} (${r.crop}, ${r.status}): ${reason}`;
+        })
+        .join("; ");
+      return {
+        type: "query_bookings_rejected",
+        effectiveLanguage: lang,
+        spokenResponseEn: `You have ${bData.rejected} rejected/cancelled booking${bData.rejected > 1 ? "s" : ""}: ${details}.`,
+        spokenResponseTe: `మీకు ${bData.rejected} తిరస్కరించిన/రద్దయిన బుకింగ్‌లు ఉన్నాయి: ${details}.`,
+        cardType: "bookings_list",
+        cardData: bData.rejectedList,
+      };
+    }
+
+    // 10. Cancel a pending drone booking by voice
+    if (
+      (lower.includes("cancel") && (lower.includes("booking") || lower.includes("drone") || lower.includes("spray"))) ||
+      lower.includes("బుకింగ్ రద్దు")
+    ) {
+      const bData = await actionRegistry.fetchDroneBookingsData(context.userId, context.userRole);
+      const cancellable = bData.bookings.filter((b) => String(b.status || "").toUpperCase() === "PENDING");
+      if (cancellable.length === 0) {
+        return {
+          type: "query_bookings",
+          effectiveLanguage: lang,
+          spokenResponseEn: "You have no pending spray bookings that can be cancelled.",
+          spokenResponseTe: "రద్దు చేయడానికి పెండింగ్ స్ప్రే బుకింగ్‌లు ఏవీ లేవు.",
+        };
+      }
+      const ord = parseOrdinal(text);
+      const target = ord !== null ? cancellable[ord === -1 ? cancellable.length - 1 : ord] : cancellable[0];
+      if (!target) {
+        return {
+          type: "query_bookings",
+          effectiveLanguage: lang,
+          spokenResponseEn: `Only ${cancellable.length} pending booking(s) available to cancel.`,
+          spokenResponseTe: `రద్దు చేయడానికి ${cancellable.length} పెండింగ్ బుకింగ్‌లు మాత్రమే ఉన్నాయి.`,
+        };
+      }
+      const pending = actionRegistry.prepareCancelDroneBooking(target);
+      return {
+        type: "initiate_cancel_booking",
+        effectiveLanguage: lang,
+        spokenResponseEn: pending.summaryEn,
+        spokenResponseTe: pending.summaryTe,
+        pendingAction: pending,
+      };
+    }
+
+    // 11. Drone / Spray Booking History & Status Query
     if (
       lower.includes("booking history") ||
       lower.includes("drone history") ||
       lower.includes("spray history") ||
       lower.includes("how many bookings") ||
       lower.includes("my bookings") ||
+      lower.includes("booking status") ||
+      lower.includes("selected drone") ||
       lower.includes("బుకింగ్ చరిత్ర") ||
       lower.includes("బుకింగ్ హిస్టరీ") ||
       lower.includes("డ్రోన్ బుకింగ్స్") ||
       lower.includes("స్ప్రే బుకింగ్స్") ||
       lower.includes("నా బుకింగ్స్")
     ) {
-      if (lower.includes("open") || lower.includes("show") || lower.includes("go to") || lower.includes("తెరువు") || lower.includes("చూపించు")) {
-        const bData = await actionRegistry.fetchDroneBookingsData(context.userId);
+      conversationState.lastSubject = "bookings";
+      if (lower.includes("selected drone")) {
+        const screen = contextService.getScreenData<any>("droneBooking");
+        const sel = screen?.selectedItem || conversationState.selectedEntity?.item;
+        if (!sel) {
+          return {
+            type: "query_drones",
+            effectiveLanguage: lang,
+            spokenResponseEn: "No drone operator is currently selected.",
+            spokenResponseTe: "ప్రస్తుతం ఏ డ్రోన్ ఆపరేటర్ ఎంపిక కాలేదు.",
+          };
+        }
         return {
-          type: "navigate",
-          spokenResponseEn: `Opening booking history. You have ${bData.total} total spray bookings (${bData.active} active, ${bData.completed} completed, ${bData.rejected} rejected or cancelled).`,
-          spokenResponseTe: `డ్రోన్ బుకింగ్ చరిత్ర తెరుస్తున్నాను. మొత్తం ${bData.total} బుకింగ్స్ ఉన్నాయి: ${bData.active} యాక్టివ్, ${bData.completed} పూర్తయ్యాయి, ${bData.rejected} తిరస్కరించబడినవి లేదా రద్దయినవి.`,
-          targetPath: "/farmer/spray-booking/history",
+          type: "query_drones",
+          effectiveLanguage: lang,
+          spokenResponseEn: `Selected operator: ${sel.provider_name} (${sel.service_type}, ${sel.service_region || "region not set"}, ₹${sel.rate_per_acre}/acre, rating ${sel.rating ?? "—"}).`,
+          spokenResponseTe: `ఎంపిక చేసిన ఆపరేటర్: ${sel.provider_name} (${sel.service_type}, ₹${sel.rate_per_acre}/ఎకరా).`,
+          cardType: "drones_list",
+          cardData: [sel],
         };
       }
-      const bData = await actionRegistry.fetchDroneBookingsData(context.userId);
+
+      const bData = await actionRegistry.fetchDroneBookingsData(context.userId, context.userRole);
+      conversationState.lastBookings = bData.bookings;
+      const shouldNav =
+        lower.includes("open") || lower.includes("show") || lower.includes("go to") || lower.includes("తెరువు") || lower.includes("చూపించు");
       return {
-        type: "explain_page",
-        spokenResponseEn: `You have ${bData.total} spray bookings: ${bData.pending} pending, ${bData.active} active, ${bData.completed} completed, and ${bData.rejected} rejected or cancelled.`,
-        spokenResponseTe: `మీకు మొత్తం ${bData.total} స్ప్రే బుకింగ్స్ ఉన్నాయి: ${bData.pending} పెండింగ్, ${bData.active} యాక్టివ్, ${bData.completed} పూర్తయ్యాయి, ${bData.rejected} తిరస్కరించబడినవి లేదా రద్దయినవి.`,
+        type: shouldNav ? "navigate" : "query_bookings",
+        effectiveLanguage: lang,
+        spokenResponseEn: bData.error
+          ? `Could not load bookings (${bData.error}).`
+          : `You have ${bData.total} spray booking${bData.total !== 1 ? "s" : ""}: ${bData.pending} pending, ${bData.active} active, ${bData.completed} completed, ${bData.rejected} rejected/cancelled.`,
+        spokenResponseTe: bData.error
+          ? `బుకింగ్స్ లోడ్ చేయడం విఫలమైంది (${bData.error}).`
+          : `మీకు మొత్తం ${bData.total} స్ప్రే బుకింగ్స్ ఉన్నాయి: ${bData.pending} పెండింగ్, ${bData.active} యాక్టివ్, ${bData.completed} పూర్తయ్యాయి, ${bData.rejected} తిరస్కరించబడినవి/రద్దయినవి.`,
+        targetPath: shouldNav ? "/farmer/spray-booking/history" : undefined,
+        cardType: "bookings_list",
+        cardData: bData.bookings,
       };
     }
 
-    // 6. Navigation Commands (Deterministic Route Matching)
-    // Check if the user is explicitly requesting navigation
+    // 12. Start Drone / Spray Booking (including ordinal references like "second drone book cheyyi")
+    const wantsBookDrone =
+      (/\bbook\b/.test(lower) &&
+        (lower.includes("drone") ||
+          lower.includes("spray") ||
+          lower.includes("first") ||
+          lower.includes("second") ||
+          lower.includes("third") ||
+          lower.includes("this one") ||
+          lower.includes("rendava") ||
+          lower.includes("modati") ||
+          parseOrdinal(text) !== null)) ||
+      lower.includes("డ్రోన్ బుక్") ||
+      lower.includes("స్ప్రే బుక్") ||
+      lower.includes("స్ప్రే కావాలి");
+
+    if (wantsBookDrone) {
+      conversationState.lastSubject = "drones";
+      return await this.tryAdvanceDroneBookingFlow(text, {}, context, lang);
+    }
+
+    // 13. Place Marketplace Order via Voice (with confirmation gate)
+    if (
+      (lower.includes("place order") || lower.includes("order ") || lower.includes("buy ")) &&
+      !lower.includes("my order") &&
+      !lower.includes("status") &&
+      !lower.includes("rejected") &&
+      !lower.includes("active") &&
+      !lower.includes("pending") &&
+      !lower.includes("bulk") &&
+      !lower.includes("how many") &&
+      !lower.includes("history") &&
+      (parseCropHint(text) || parseQuantityHint(text))
+    ) {
+      const cropHint = parseCropHint(text);
+      const qty = parseQuantityHint(text);
+      const priceRes = await actionRegistry.fetchCropPrice(cropHint || undefined);
+      const matched = Array.isArray(priceRes.data) ? priceRes.data[0] : null;
+      if (!matched) {
+        return {
+          type: "query_prices",
+          effectiveLanguage: lang,
+          spokenResponseEn: priceRes.messageEn,
+          spokenResponseTe: priceRes.messageTe,
+        };
+      }
+      if (!qty) {
+        conversationState.startOrUpdateFlow("place_order", { crop: matched }, ["quantity"]);
+        return {
+          type: "slot_fill_prompt",
+          effectiveLanguage: lang,
+          spokenResponseEn: `Found ${matched.name} at ₹${matched.price}/${matched.unit || "kg"}. How many ${matched.unit || "kg"} would you like to order?`,
+          spokenResponseTe: `${matched.name} ధర ₹${matched.price}/${matched.unit || "kg"}. ఎన్ని ${matched.unit || "kg"} ఆర్డర్ చేయాలి?`,
+        };
+      }
+      if (!context.userId) {
+        return {
+          type: "slot_fill_prompt",
+          effectiveLanguage: lang,
+          spokenResponseEn: "Please sign in first to place a marketplace order.",
+          spokenResponseTe: "ఆర్డర్ చేయడానికి ముందు దయచేసి లాగిన్ అవ్వండి.",
+          targetPath: "/auth/login",
+        };
+      }
+      const pending = actionRegistry.preparePlaceOrder({
+        crop: matched,
+        quantity: qty,
+        consumerId: context.userId,
+        consumerName: context.userName || "Buyer",
+      });
+      return {
+        type: "initiate_place_order",
+        effectiveLanguage: lang,
+        spokenResponseEn: pending.summaryEn,
+        spokenResponseTe: pending.summaryTe,
+        pendingAction: pending,
+      };
+    }
+
+    // 14. Explicit Navigation Commands
     const isExplicitNav =
-      lower.startsWith("open") ||
-      lower.startsWith("go to") ||
-      lower.startsWith("take me to") ||
-      lower.startsWith("navigate to") ||
-      lower.startsWith("show page") ||
+      lower.startsWith("open ") ||
+      lower.startsWith("go to ") ||
+      lower.startsWith("take me to ") ||
+      lower.startsWith("navigate to ") ||
+      lower.startsWith("show page ") ||
       lower.includes("పేజీ తెరువు") ||
       lower.includes("తీసుకువెళ్లు") ||
       lower.includes("ఓపెన్ చేయి");
@@ -229,11 +824,11 @@ export class IntentResolver {
         .replace(/^(open|go to|take me to|navigate to|show page|open the|take me to the)\s+/i, "")
         .replace(/(పేజీ తెరువు|తీసుకువెళ్లు|ఓపెన్ చేయి)/g, "")
         .trim();
-
       const matchedRoute = findRouteByQuery(cleanNavQuery, context.userRole);
       if (matchedRoute) {
         return {
           type: "navigate",
+          effectiveLanguage: lang,
           spokenResponseEn: `Opening ${matchedRoute.titleEn}.`,
           spokenResponseTe: `${matchedRoute.titleTe} పేజీని తెరుస్తున్నాను.`,
           targetPath: matchedRoute.path,
@@ -241,207 +836,170 @@ export class IntentResolver {
       }
     }
 
-    // 7. Grounded Live Data Query: Rejected Orders
+    // 15. Rejected Orders
     if (
       lower.includes("rejected order") ||
-      lower.includes("how many rejected") ||
       lower.includes("orders are rejected") ||
       lower.includes("orders rejected") ||
       lower.includes("తిరస్కరించిన ఆర్డర్లు") ||
       lower.includes("రిజెక్ట్ అయిన ఆర్డర్లు")
     ) {
-      this.lastContextSubject = "orders";
-      const data = await actionRegistry.fetchOrdersData(context.userId, context.userRole);
-      const count = data.rejected;
-      const rejectedOrders = data.orders.filter((o) => o.status === "rejected");
-
-      const spokenEn =
-        count === 0
-          ? "You currently have 0 rejected orders. All your orders are either in progress or delivered."
-          : `You have ${count} rejected order${count > 1 ? "s" : ""}.`;
-
-      const spokenTe =
-        count === 0
-          ? "మీకు ప్రస్తుతం తిరస్కరించిన ఆర్డర్లు ఏవీ లేవు."
-          : `మీకు ${count} తిరస్కరించిన ఆర్డర్${count > 1 ? "లు" : ""} ఉన్నాయి.`;
-
+      conversationState.lastSubject = "orders";
+      const data = await actionRegistry.fetchOrdersData(context.userId);
+      const reasons = data.rejectedList
+        .map((o) => `${o.crop_name} (#${String(o.id).slice(0, 8)}: ${o.rejection_reason || "no reason recorded"})`)
+        .join("; ");
       return {
         type: "query_orders_rejected",
-        spokenResponseEn: spokenEn,
-        spokenResponseTe: spokenTe,
+        effectiveLanguage: lang,
+        spokenResponseEn: data.error
+          ? `Could not retrieve orders (${data.error}).`
+          : data.rejected === 0
+          ? "You currently have 0 rejected orders."
+          : `You have ${data.rejected} rejected order${data.rejected > 1 ? "s" : ""}: ${reasons}.`,
+        spokenResponseTe: data.error
+          ? `ఆర్డర్లు లోడ్ కాలేదు (${data.error}).`
+          : data.rejected === 0
+          ? "మీకు ప్రస్తుతం తిరస్కరించిన ఆర్డర్లు ఏవీ లేవు."
+          : `మీకు ${data.rejected} తిరస్కరించిన ఆర్డర్లు ఉన్నాయి: ${reasons}.`,
         cardType: "orders_list",
-        cardData: rejectedOrders.length > 0 ? rejectedOrders : [{ id: "none", crop_name: "No Rejected Orders", status: "rejected", quantity: 0, total_price: 0 }],
+        cardData: data.rejectedList,
       };
     }
 
-    // 8. Grounded Live Data Query: Active Orders
+    // 16. Active Orders
     if (
       lower.includes("active order") ||
-      lower.includes("how many active") ||
       lower.includes("orders are active") ||
       lower.includes("క్రియాశీల ఆర్డర్లు") ||
       lower.includes("యాక్టివ్ ఆర్డర్లు")
     ) {
-      this.lastContextSubject = "orders";
-      const data = await actionRegistry.fetchOrdersData(context.userId, context.userRole);
+      conversationState.lastSubject = "orders";
+      const data = await actionRegistry.fetchOrdersData(context.userId);
       const activeOrders = data.orders.filter((o) =>
-        ["pending", "accepted", "packed", "out_for_delivery"].includes(o.status)
+        ["pending", "accepted", "packed", "out_for_delivery"].includes(String(o.status || "").toLowerCase())
       );
-
-      const spokenEn =
-        data.active === 0
-          ? "You have no active orders in progress right now."
-          : `You have ${data.active} active order${data.active > 1 ? "s" : ""}: ${data.pending} pending, ${data.accepted} accepted, ${data.packed} packed, and ${data.outForDelivery} out for delivery.`;
-
-      const spokenTe =
-        data.active === 0
-          ? "మీకు ప్రస్తుతం యాక్టివ్ ఆర్డర్లు ఏవీ లేవు."
-          : `మీకు మొత్తం ${data.active} యాక్టివ్ ఆర్డర్లు ఉన్నాయి: ${data.pending} పెండింగ్, ${data.accepted} ఆమోదించబడినవి, ${data.packed} ప్యాక్ చేయబడినవి, మరియు ${data.outForDelivery} డెలివరీలో ఉన్నాయి.`;
-
       return {
         type: "query_orders_active",
-        spokenResponseEn: spokenEn,
-        spokenResponseTe: spokenTe,
+        effectiveLanguage: lang,
+        spokenResponseEn: data.error
+          ? `Could not retrieve orders (${data.error}).`
+          : data.active === 0
+          ? "You have no active orders in progress right now."
+          : `You have ${data.active} active order${data.active > 1 ? "s" : ""}: ${data.pending} pending, ${data.accepted} accepted, ${data.packed} packed, ${data.outForDelivery} out for delivery.`,
+        spokenResponseTe: data.error
+          ? `ఆర్డర్లు లోడ్ కాలేదు (${data.error}).`
+          : data.active === 0
+          ? "మీకు ప్రస్తుతం యాక్టివ్ ఆర్డర్లు ఏవీ లేవు."
+          : `మీకు ${data.active} యాక్టివ్ ఆర్డర్లు ఉన్నాయి: ${data.pending} పెండింగ్, ${data.accepted} ఆమోదించబడినవి, ${data.packed} ప్యాక్ చేయబడినవి, ${data.outForDelivery} డెలివరీలో ఉన్నాయి.`,
         cardType: "orders_list",
         cardData: activeOrders,
       };
     }
 
-    // 9. Grounded Live Data Query: Pending Orders
+    // 17. Pending Orders
     if (
       lower.includes("pending order") ||
-      lower.includes("show me my pending") ||
       lower.includes("how many pending") ||
-      lower.includes("number of pending") ||
       lower.includes("పెండింగ్ ఆర్డర్లు")
     ) {
-      this.lastContextSubject = "orders";
-      const data = await actionRegistry.fetchOrdersData(context.userId, context.userRole);
-      const pendingOrders = data.orders.filter((o) => o.status === "pending");
-
-      const spokenEn =
-        data.pending === 0
-          ? "You have 0 pending orders awaiting your response."
-          : `You have ${data.pending} pending order${data.pending > 1 ? "s" : ""}, totaling ₹${pendingOrders.reduce((sum, o) => sum + (o.total_price || 0), 0).toLocaleString()}.`;
-
-      const spokenTe =
-        data.pending === 0
-          ? "మీకు ప్రస్తుతం పెండింగ్ ఆర్డర్లు ఏవీ లేవు."
-          : `మీకు ${data.pending} పెండింగ్ ఆర్డర్${data.pending > 1 ? "లు" : ""} ఉన్నాయి.`;
-
+      conversationState.lastSubject = "orders";
+      const data = await actionRegistry.fetchOrdersData(context.userId);
+      const pendingOrders = data.orders.filter((o) => String(o.status || "").toLowerCase() === "pending");
       return {
         type: "query_orders_pending",
-        spokenResponseEn: spokenEn,
-        spokenResponseTe: spokenTe,
+        effectiveLanguage: lang,
+        spokenResponseEn: data.error
+          ? `Could not retrieve orders (${data.error}).`
+          : data.pending === 0
+          ? "You have 0 pending orders."
+          : `You have ${data.pending} pending order${data.pending > 1 ? "s" : ""}, totaling ₹${pendingOrders.reduce((s, o) => s + Number(o.total_price || 0), 0).toLocaleString("en-IN")}.`,
+        spokenResponseTe: data.error
+          ? `ఆర్డర్లు లోడ్ కాలేదు (${data.error}).`
+          : data.pending === 0
+          ? "మీకు పెండింగ్ ఆర్డర్లు ఏవీ లేవు."
+          : `మీకు ${data.pending} పెండింగ్ ఆర్డర్లు ఉన్నాయి.`,
         cardType: "orders_list",
         cardData: pendingOrders,
       };
     }
 
-    // 10. Grounded Live Data Query: Latest Order Status
+    // 18. Latest Order / Logistics Tracking
     if (
       lower.includes("latest order") ||
       lower.includes("recent order") ||
-      lower.includes("status of my latest") ||
-      lower.includes("status of my order") ||
+      lower.includes("track") ||
+      lower.includes("delivery status") ||
+      lower.includes("logistics") ||
       lower.includes("తాజా ఆర్డర్") ||
-      lower.includes("చివరి ఆర్డర్")
+      lower.includes("డెలివరీ స్థితి")
     ) {
-      this.lastContextSubject = "orders";
-      const data = await actionRegistry.fetchOrdersData(context.userId, context.userRole);
+      conversationState.lastSubject = "logistics";
+      const data = await actionRegistry.fetchOrdersData(context.userId);
+      if (data.error) {
+        return {
+          type: "query_order_latest",
+          effectiveLanguage: lang,
+          spokenResponseEn: `Could not retrieve tracking info (${data.error}).`,
+          spokenResponseTe: `ట్రాకింగ్ వివరాలు పొందలేకపోయాను (${data.error}).`,
+        };
+      }
       if (!data.latest) {
         return {
           type: "query_order_latest",
-          spokenResponseEn: "You don't have any placed orders yet.",
-          spokenResponseTe: "మీకు ఇంకా ఆర్డర్లు ఏవీ లేవు.",
+          effectiveLanguage: lang,
+          spokenResponseEn: "You have no orders to track yet.",
+          spokenResponseTe: "ట్రాక్ చేయడానికి ఆర్డర్లు ఏవీ లేవు.",
         };
       }
-
-      const order = data.latest;
-      const spokenEn = `Your latest order #${order.id.slice(0, 8)} for ${order.crop_name} (${order.quantity} kg, ₹${order.total_price}) is currently '${order.status.replace(/_/g, " ")}'.`;
-      const spokenTe = `మీ తాజా ఆర్డర్ #${order.id.slice(0, 8)} (${order.crop_name}) ప్రస్తుత స్థితి '${order.status}'.`;
-
+      const o = data.latest;
       return {
         type: "query_order_latest",
-        spokenResponseEn: spokenEn,
-        spokenResponseTe: spokenTe,
-        cardType: "order_summary",
-        cardData: order,
+        effectiveLanguage: lang,
+        spokenResponseEn: `Latest order #${String(o.id).slice(0, 8)} for ${o.crop_name} (${o.quantity} ${o.unit || "kg"}, ₹${o.total_price}) is currently '${String(o.status).replace(/_/g, " ")}'${o.delivery_address ? `, destination: ${o.delivery_address}` : ""}.`,
+        spokenResponseTe: `మీ తాజా ఆర్డర్ #${String(o.id).slice(0, 8)} (${o.crop_name}) ప్రస్తుత స్థితి '${o.status}'.`,
+        cardType: "logistics",
+        cardData: o,
       };
     }
 
-    // 11. Grounded Live Data Query: Bulk Order Progress Percentage
+    // 19. Bulk Order Progress / Remaining Quantity
     if (
-      (lower.includes("bulk order") && (lower.includes("percentage") || lower.includes("progress") || lower.includes("completed") || lower.includes("status"))) ||
-      lower.includes("percentage of this bulk order") ||
-      lower.includes("బల్క్ ఆర్డర్ శాతం") ||
-      lower.includes("బల్క్ ఆర్డర్ ఎంత పూర్తయింది")
-    ) {
-      this.lastContextSubject = "bulk_orders";
-      let cropHint: string | undefined = undefined;
-      if (lower.includes("rice") || lower.includes("వరి")) cropHint = "Rice";
-      if (lower.includes("cotton") || lower.includes("పత్తి")) cropHint = "Cotton";
-      if (lower.includes("wheat") || lower.includes("గోధుమ")) cropHint = "Wheat";
-
-      const bulkData = await actionRegistry.fetchBulkOrdersData(cropHint);
-      const target = bulkData.targetOrder;
-
-      if (!target) {
-        return {
-          type: "query_bulk_progress",
-          spokenResponseEn: "There are no active bulk orders found.",
-          spokenResponseTe: "ప్రస్తుతం ఎటువంటి బల్క్ ఆర్డర్లు అందుబాటులో లేవు.",
-        };
-      }
-
-      const spokenEn = `Your bulk order for ${target.crop_name} is ${target.progress_percentage}% completed: ${target.fulfilled_quantity} ${target.unit} fulfilled out of ${target.quantity_required} ${target.unit} ordered, leaving ${target.remaining_quantity} ${target.unit} remaining.`;
-      const spokenTe = `${target.crop_name} బల్క్ ఆర్డర్ పురోగతి: ${target.progress_percentage}% పూర్తయింది. మొత్తం ${target.quantity_required} ${target.unit} లో ${target.fulfilled_quantity} ${target.unit} సరఫరా అయింది, ఇంకా ${target.remaining_quantity} ${target.unit} మిగిలి ఉంది.`;
-
-      return {
-        type: "query_bulk_progress",
-        spokenResponseEn: spokenEn,
-        spokenResponseTe: spokenTe,
-        cardType: "bulk_progress",
-        cardData: target,
-      };
-    }
-
-    // 12. Grounded Live Data Query: Bulk Order Remaining Quantity
-    if (
+      lower.includes("bulk order") ||
       lower.includes("quantity remains") ||
-      lower.includes("how much remains") ||
       lower.includes("remaining quantity") ||
+      lower.includes("బల్క్ ఆర్డర్") ||
       lower.includes("మిగిలిన పరిమాణం")
     ) {
-      this.lastContextSubject = "bulk_orders";
-      const bulkData = await actionRegistry.fetchBulkOrdersData();
-      const target = bulkData.targetOrder;
-
-      if (!target) {
+      conversationState.lastSubject = "bulk_orders";
+      const cropHint = parseCropHint(text) || undefined;
+      const bulkData = await actionRegistry.fetchBulkOrdersData(cropHint);
+      const t = bulkData.targetOrder;
+      if (!t) {
         return {
-          type: "query_bulk_remaining",
-          spokenResponseEn: "No bulk contract order was found.",
-          spokenResponseTe: "బల్క్ ఆర్డర్ సమాచారం కనుగొనబడలేదు.",
+          type: "query_bulk_progress",
+          effectiveLanguage: lang,
+          spokenResponseEn: bulkData.error
+            ? `Could not retrieve bulk orders (${bulkData.error}).`
+            : "There are no active bulk orders found.",
+          spokenResponseTe: bulkData.error
+            ? `బల్క్ ఆర్డర్లు పొందలేకపోయాను (${bulkData.error}).`
+            : "ప్రస్తుతం బల్క్ ఆర్డర్లు ఏవీ లేవు.",
         };
       }
-
-      const spokenEn = `For the ${target.crop_name} bulk order, ${target.remaining_quantity} ${target.unit} remains to be fulfilled out of ${target.quantity_required} ${target.unit} total required.`;
-      const spokenTe = `${target.crop_name} బల్క్ ఆర్డర్ కోసం ఇంకా ${target.remaining_quantity} ${target.unit} సరఫరా చేయాల్సి ఉంది.`;
-
       return {
-        type: "query_bulk_remaining",
-        spokenResponseEn: spokenEn,
-        spokenResponseTe: spokenTe,
+        type: lower.includes("remain") ? "query_bulk_remaining" : "query_bulk_progress",
+        effectiveLanguage: lang,
+        spokenResponseEn: `${t.crop_name} bulk order is ${t.progress_percentage}% complete: ${t.fulfilled_quantity} ${t.unit || "kg"} fulfilled out of ${t.quantity_required} ${t.unit || "kg"}, ${t.remaining_quantity} ${t.unit || "kg"} remaining.`,
+        spokenResponseTe: `${t.crop_name} బల్క్ ఆర్డర్ ${t.progress_percentage}% పూర్తయింది: ${t.quantity_required} లో ${t.fulfilled_quantity} సరఫరా అయింది, ఇంకా ${t.remaining_quantity} మిగిలి ఉంది.`,
         cardType: "bulk_progress",
-        cardData: target,
+        cardData: t,
       };
     }
 
-    // 13. Consequential Action: Safe Order Status Update (Two-Stage Confirmation)
+    // 20. Order Status Update (Consequential Confirmation Gate)
     if (
-      (lower.includes("accept") && lower.includes("order")) ||
-      (lower.includes("pack") && lower.includes("order")) ||
-      (lower.includes("deliver") && lower.includes("order")) ||
+      ((lower.includes("accept") || lower.includes("pack") || lower.includes("deliver")) && lower.includes("order")) ||
       lower.includes("ఆర్డర్ ఆమోదించు") ||
       lower.includes("ఆర్డర్ ప్యాక్ చేయి")
     ) {
@@ -453,10 +1011,10 @@ export class IntentResolver {
         newStatus: desiredStatus,
         userId: context.userId,
       });
-
       if (pending) {
         return {
           type: "initiate_status_update",
+          effectiveLanguage: lang,
           spokenResponseEn: pending.summaryEn,
           spokenResponseTe: pending.summaryTe,
           pendingAction: pending,
@@ -464,38 +1022,7 @@ export class IntentResolver {
       }
     }
 
-    // 14. Consequential: Drone / Spray Booking Workflow
-    if (
-      (lower.includes("book") && (lower.includes("drone") || lower.includes("spray"))) ||
-      lower.includes("డ్రోన్ బుక్") ||
-      lower.includes("స్ప్రే బుకింగ్") ||
-      lower.includes("స్ప్రే కావాలి")
-    ) {
-      let detectedCrop = "Rice";
-      if (lower.includes("cotton") || lower.includes("పత్తి")) detectedCrop = "Cotton";
-      if (lower.includes("wheat") || lower.includes("గోధుమ")) detectedCrop = "Wheat";
-      if (lower.includes("tomato") || lower.includes("టమోటా")) detectedCrop = "Tomato";
-
-      const numbers = text.match(/\d+(\.\d+)?/);
-      const acres = numbers ? parseFloat(numbers[0]) : 3.0;
-
-      const pending = actionRegistry.prepareDroneBooking({
-        crop: detectedCrop,
-        fieldArea: acres,
-        userId: context.userId,
-        userName: context.userName,
-      });
-
-      return {
-        type: "initiate_booking",
-        spokenResponseEn: pending.summaryEn,
-        spokenResponseTe: pending.summaryTe,
-        targetPath: "/farmer/spray-booking",
-        pendingAction: pending,
-      };
-    }
-
-    // 15. Read-Only: Live Weather Query (supports screen weather + "weather in <city>")
+    // 21. Live Weather Query
     if (
       (lower.includes("weather") ||
         lower.includes("rain") ||
@@ -504,17 +1031,17 @@ export class IntentResolver {
         lower.includes("humidity") ||
         lower.includes("wind") ||
         lower.includes("forecast") ||
+        lower.includes("vatavaranam") ||
+        lower.includes("varsham") ||
         lower.includes("వాతావరణ") ||
         lower.includes("వెదర్") ||
         lower.includes("ఉష్ణోగ్రత") ||
         lower.includes("వర్షం") ||
         lower.includes("గాలి") ||
         lower.includes("తేమ")) &&
-      !lower.includes("page") &&
-      !lower.includes("open") &&
-      !lower.includes("go to") &&
-      !lower.includes("తెరువు")
+      !lower.includes("page")
     ) {
+      conversationState.lastSubject = "weather";
       const inCityMatch = text.match(/\b(?:in|at|for)\s+([A-Za-z][A-Za-z\s]{1,30}?)(?:\?|$|\.|today|now|weather)/i);
       const regionHint = inCityMatch?.[1]?.trim();
       const res = await actionRegistry.fetchWeather(
@@ -522,6 +1049,7 @@ export class IntentResolver {
       );
       return {
         type: "query_weather",
+        effectiveLanguage: lang,
         spokenResponseEn: res.messageEn,
         spokenResponseTe: res.messageTe,
         cardType: res.cardType,
@@ -529,20 +1057,46 @@ export class IntentResolver {
       };
     }
 
-    // 16. Read-Only: Crop Prices Query
+    // 22. Crop Prices / ALL Crops / Rejected Crops / Highest / MSP
     if (
-      (lower.includes("price") || lower.includes("prices") || lower.includes("rate") ||
-       lower.includes("ధర") || lower.includes("రేటు")) &&
-      !lower.includes("page") && !lower.includes("open") && !lower.includes("go to")
+      (lower.includes("price") ||
+        lower.includes("prices") ||
+        lower.includes("rate") ||
+        lower.includes("msp") ||
+        lower.includes("crop name") ||
+        lower.includes("crops are available") ||
+        lower.includes("rejected crop") ||
+        lower.includes("which crop") ||
+        lower.includes("all crops") ||
+        lower.includes("dhara") ||
+        lower.includes("dharalu") ||
+        lower.includes("panta") ||
+        lower.includes("ధర") ||
+        lower.includes("రేటు") ||
+        lower.includes("పంటలు")) &&
+      !lower.includes("recommend") &&
+      !lower.includes("plan") &&
+      !lower.includes("guidance")
     ) {
-      let cropHint: string | undefined = undefined;
-      if (lower.includes("rice") || lower.includes("వరి")) cropHint = "Rice";
-      if (lower.includes("cotton") || lower.includes("పత్తి")) cropHint = "Cotton";
-      if (lower.includes("wheat") || lower.includes("గోధుమ")) cropHint = "Wheat";
+      conversationState.lastSubject = "crops";
+      const askAll =
+        lower.includes("all") || lower.includes("every") || lower.includes("anni") || lower.includes("అన్ని") || lower.includes("crop names") || lower.includes("available");
+      const askHighest =
+        lower.includes("highest") || lower.includes("best price") || lower.includes("manchi dhara") || lower.includes("మంచి ధర") || lower.includes("అత్యధిక");
+      const askRejected = lower.includes("reject") || lower.includes("తిరస్కరించిన");
+      const askMsp = lower.includes("msp") || lower.includes("ఎంఎస్‌పి");
+      const cropHint = askAll ? undefined : parseCropHint(text) || undefined;
 
-      const res = await actionRegistry.fetchCropPrice(cropHint);
+      const res = await actionRegistry.fetchCropPrice(cropHint, {
+        askAll,
+        askHighest,
+        askRejected,
+        askMsp,
+      });
+      if (Array.isArray(res.data)) conversationState.lastCrops = res.data;
       return {
         type: "query_prices",
+        effectiveLanguage: lang,
         spokenResponseEn: res.messageEn,
         spokenResponseTe: res.messageTe,
         cardType: res.cardType,
@@ -550,131 +1104,114 @@ export class IntentResolver {
       };
     }
 
-    // 17. Read-Only: General Orders Status Query
+    // 23. Farmers Directory Query
     if (
-      (lower.includes("order") || lower.includes("ఆర్డర్")) &&
-      !lower.includes("open") && !lower.includes("go to")
+      (lower.includes("farmers") || lower.includes("buyers") || lower.includes("rythulu") || lower.includes("రైతులు")) &&
+      (lower.includes("find") || lower.includes("list") || lower.includes("show") || lower.includes("all"))
     ) {
-      this.lastContextSubject = "orders";
-      const data = await actionRegistry.fetchOrdersData(context.userId, context.userRole);
-      const spokenEn = `You have ${data.total} total orders: ${data.active} active in progress, ${data.pending} pending, and ${data.rejected} rejected.`;
-      const spokenTe = `మీకు మొత్తం ${data.total} ఆర్డర్లు ఉన్నాయి: ${data.active} యాక్టివ్, ${data.pending} పెండింగ్, మరియు ${data.rejected} తిరస్కరించబడినవి.`;
+      conversationState.lastSubject = "farmers";
+      const res = await actionRegistry.fetchFarmersDirectory();
+      return {
+        type: "query_farmers",
+        effectiveLanguage: lang,
+        spokenResponseEn: res.messageEn,
+        spokenResponseTe: res.messageTe,
+        cardType: res.cardType,
+        cardData: res.cardData,
+      };
+    }
 
+    // 24. Crop Planning / Recommendations
+    if (
+      lower.includes("crop recommendation") ||
+      lower.includes("recommend crop") ||
+      lower.includes("crop plan") ||
+      lower.includes("which crop to grow") ||
+      lower.includes("పంట సిఫార్సు") ||
+      lower.includes("ఏ పంట వేయాలి")
+    ) {
+      conversationState.lastSubject = "crop_plan";
+      const res = await actionRegistry.fetchCropGuidanceRecommendation({
+        region: context.userRegion,
+      });
+      return {
+        type: "query_crop_plan",
+        effectiveLanguage: lang,
+        spokenResponseEn: res.messageEn,
+        spokenResponseTe: res.messageTe,
+        cardType: res.cardType,
+        cardData: res.cardData,
+      };
+    }
+
+    // 25. General Orders Summary
+    if (lower.includes("order") || lower.includes("ఆర్డర్")) {
+      conversationState.lastSubject = "orders";
+      const data = await actionRegistry.fetchOrdersData(context.userId);
+      conversationState.lastOrders = data.orders;
       return {
         type: "query_orders_general",
-        spokenResponseEn: spokenEn,
-        spokenResponseTe: spokenTe,
+        effectiveLanguage: lang,
+        spokenResponseEn: data.error
+          ? `Could not retrieve orders (${data.error}).`
+          : `You have ${data.total} total orders: ${data.active} active, ${data.pending} pending, ${data.delivered} delivered, ${data.rejected} rejected.`,
+        spokenResponseTe: data.error
+          ? `ఆర్డర్లు పొందలేకపోయాను (${data.error}).`
+          : `మీకు మొత్తం ${data.total} ఆర్డర్లు ఉన్నాయి: ${data.active} యాక్టివ్, ${data.pending} పెండింగ్, ${data.delivered} డెలివరీ అయినవి, ${data.rejected} తిరస్కరించినవి.`,
         cardType: "orders_list",
         cardData: data.orders,
       };
     }
 
-    // 18. Read-Only: Government Schemes Query
+    // 26. Government Schemes (live screen / backend DB only)
     if (
-      (lower.includes("scheme") || lower.includes("subsid") || lower.includes("pm kisan") ||
-       lower.includes("పథకం") || lower.includes("పథకాలు")) &&
-      !lower.includes("open") && !lower.includes("go to")
+      lower.includes("scheme") ||
+      lower.includes("subsid") ||
+      lower.includes("pm kisan") ||
+      lower.includes("పథకం") ||
+      lower.includes("పథకాలు")
     ) {
-      const res = actionRegistry.fetchGovtSchemes();
+      conversationState.lastSubject = "schemes";
+      const res = await actionRegistry.fetchGovtSchemes();
       return {
         type: "query_schemes",
+        effectiveLanguage: lang,
         spokenResponseEn: res.messageEn,
         spokenResponseTe: res.messageTe,
         cardType: res.cardType,
+        cardData: res.cardData,
       };
     }
 
-    // 19. Deterministic Navigation (General fallback for page names)
+    // 27. General Route Name Navigation Fallback
     const matchedRoute = findRouteByQuery(text, context.userRole);
     if (matchedRoute) {
-      const isAlreadyOnPage = context.currentPath === matchedRoute.path;
-      if (isAlreadyOnPage) {
-        return {
-          type: "navigate",
-          spokenResponseEn: `You are already on the ${matchedRoute.titleEn} page. ${matchedRoute.descriptionEn}`,
-          spokenResponseTe: `మీరు ఇప్పటికే ${matchedRoute.titleTe} పేజీలో ఉన్నారు.`,
-          targetPath: matchedRoute.path,
-        };
-      }
-
+      const isAlready = context.currentPath === matchedRoute.path;
       return {
         type: "navigate",
-        spokenResponseEn: `Navigating to ${matchedRoute.titleEn}.`,
-        spokenResponseTe: `${matchedRoute.titleTe} పేజీకి తీసుకువెళ్తున్నాను.`,
+        effectiveLanguage: lang,
+        spokenResponseEn: isAlready
+          ? `You are already on ${matchedRoute.titleEn}. ${matchedRoute.descriptionEn}`
+          : `Opening ${matchedRoute.titleEn}.`,
+        spokenResponseTe: isAlready
+          ? `మీరు ఇప్పటికే ${matchedRoute.titleTe} పేజీలో ఉన్నారు.`
+          : `${matchedRoute.titleTe} పేజీని తెరుస్తున్నాను.`,
         targetPath: matchedRoute.path,
       };
     }
 
-    // 20. Conversational Follow-up Check
-    if (this.lastContextSubject === "orders" && (lower.includes("how many") || lower.includes("what about"))) {
-      const data = await actionRegistry.fetchOrdersData(context.userId, context.userRole);
-      return {
-        type: "query_orders_general",
-        spokenResponseEn: `Regarding your orders: ${data.active} are active, ${data.pending} pending, and ${data.rejected} rejected.`,
-        spokenResponseTe: `మీ ఆర్డర్ల వివరాలు: ${data.active} యాక్టివ్, ${data.pending} పెండింగ్, మరియు ${data.rejected} తిరస్కరించబడినవి.`,
-        cardType: "orders_list",
-        cardData: data.orders,
-      };
-    }
-
-    // 21. Fallback: Agricultural Advisory via Groq LLM Backend grounded in live screen context
-    return await this.fallbackAgriculturalQuery(text, lang, context.currentPath);
-  }
-
-  /**
-   * Calls the Groq-backed guidance endpoint grounded in the active screen's real live data.
-   */
-  private async fallbackAgriculturalQuery(
-    question: string,
-    language: "en" | "te",
-    currentPath: string
-  ): Promise<ResolvedIntent> {
-    const liveContext = contextService.buildLiveContextSnippet(currentPath);
-    const formattedPrompt =
-      language === "te"
-        ? `Current AgroSmart AI screen context:\n${liveContext}\n\nUser question: ${question}\n(పై లైవ్ స్క్రీన్ డేటాను ఉపయోగించి రైతులకు సులభంగా అర్థమయ్యే సరళమైన తెలుగులో 2-3 వాక్యాలలో ఖచ్చితమైన సమాధానం ఇవ్వండి.)`
-        : `Current AgroSmart AI screen context:\n${liveContext}\n\nUser question: ${question}\n(Answer accurately using the live screen data above when relevant. Keep it concise under 45 words for voice reading.)`;
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
-
-    try {
-      const res = await fetch(`${API_BASE}/fertilizer-chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: formattedPrompt }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        const reply = data?.reply?.trim();
-        if (reply) {
-          return {
-            type: "general_agricultural_query",
-            spokenResponseEn: reply,
-            spokenResponseTe: reply,
-          };
-        }
-      }
-    } catch (e) {
-      clearTimeout(timeoutId);
-      console.warn("Groq agricultural query fallback timed out:", e);
-    }
-
-    if (language === "te") {
-      return {
-        type: "general_agricultural_query",
-        spokenResponseEn: "పంట మంచి దిగుబడి కోసం సమతుల్య ఎరువులను వాడండి మరియు నేల తేమను బట్టి నీరు పెట్టండి.",
-        spokenResponseTe: "పంట మంచి దిగుబడి కోసం సమతుల్య ఎరువులను వాడండి మరియు నేల తేమను బట్టి నీరు పెట్టండి.",
-      };
-    }
-
+    // 28. Grounded Groq AI Reasoning Fallback (POST /api/voice/assist)
+    const aiRes = await actionRegistry.askGroundedAssistant({
+      question: text,
+      language: lang,
+      currentPath: context.currentPath,
+      conversationHistory: conversationState.recentTurns,
+    });
     return {
       type: "general_agricultural_query",
-      spokenResponseEn: "For healthy crop yield, maintain balanced NPK nutrients, inspect for early pest signs, and water according to soil moisture levels.",
-      spokenResponseTe: "పంట మంచి దిగుబడి కోసం సమతుల్య ఎరువులను వాడండి మరియు నేల తేమను బట్టి నీరు పెట్టండి.",
+      effectiveLanguage: lang,
+      spokenResponseEn: aiRes.messageEn,
+      spokenResponseTe: aiRes.messageTe,
     };
   }
 }

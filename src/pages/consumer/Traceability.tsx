@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ShieldCheck, Leaf, Award, MapPin, Sprout, FlaskConical, PackageCheck, Truck, CalendarDays } from "lucide-react";
 import { AgriLoader } from "@/components/ui/agri-loader";
+import { contextService } from "@/services/voice/ContextService";
 
 interface OrderOption {
   id: string;
@@ -44,6 +45,16 @@ const Traceability = () => {
   const [farmerDetail, setFarmerDetail] = useState<FarmerDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [traceLoading, setTraceLoading] = useState(false);
+
+  useEffect(() => {
+    contextService.setScreenData("traceability", {
+      allRecords: orders,
+      visibleRecords: orders,
+      selectedItem: traceData || orders.find((o) => o.id === selectedOrder) || null,
+      farmerDetail,
+      availableActions: ["select_order_batch", "verify_origin"],
+    });
+  }, [orders, selectedOrder, traceData, farmerDetail]);
 
   useEffect(() => {
     const fetchOrders = async () => {

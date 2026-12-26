@@ -199,6 +199,10 @@ const CropScanner = () => {
       setImageBase64(base64);
       setImageSizeKb(sizeKb);
       setResult(null);
+      contextService.setScreenData("cropScan", {
+        scanStatus: "image_ready_not_scanned",
+        crop: selectedCrop || null,
+      });
       toast.success(`Image ready • Optimized to ${sizeKb} KB for fast AI analysis`);
     } catch (err: any) {
       console.error("Image optimization error:", err);
@@ -215,6 +219,10 @@ const CropScanner = () => {
     }
     setLoading(true);
     setResult(null);
+    contextService.setScreenData("cropScan", {
+      scanStatus: "analyzing",
+      crop: selectedCrop || null,
+    });
     setScanStage("Analyzing leaf with Vision AI...");
 
     let diagnosticResult: ScanResult | null = null;
@@ -262,9 +270,17 @@ const CropScanner = () => {
 
     if (diagnosticResult) {
       setResult(diagnosticResult);
-      contextService.setScreenData("cropScan", diagnosticResult);
+      contextService.setScreenData("cropScan", {
+        ...diagnosticResult,
+        crop: selectedCrop || null,
+        scanStatus: "completed",
+      });
       toast.success("Analysis complete!");
     } else {
+      contextService.setScreenData("cropScan", {
+        scanStatus: "failed",
+        crop: selectedCrop || null,
+      });
       toast.error("Crop analysis timed out. Please check your internet connection and try again.");
     }
 

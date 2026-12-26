@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ShoppingCart, TrendingUp, Users, AlertTriangle } from "lucide-react";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 const ConsumerDashboard = () => {
   const { user } = useAuth();
@@ -19,36 +20,54 @@ const ConsumerDashboard = () => {
         setProfile({ full_name: user.full_name || "Consumer", region: user.region || "All Regions" });
       }
 
-      let cropCount = 12;
-      let avgPrice = 48.5;
-      let farmerCount = 8;
-      let myOrderCount = 1;
+      let cropCount = 0;
+      let avgPrice = 0;
+      let farmerCount = 0;
+      let myOrderCount = 0;
+      let loadedCrops: any[] = [];
 
       try {
         const cropsRes = await fetch(`${API_BASE}/crops`);
         if (cropsRes.ok) {
           const cropsList = await cropsRes.json();
           if (Array.isArray(cropsList) && cropsList.length > 0) {
+            loadedCrops = cropsList;
             cropCount = cropsList.length;
+            const prices = cropsList
+              .map((c: any) => Number(c.price ?? c.price_per_kg))
+              .filter((p: number) => Number.isFinite(p) && p > 0);
+            if (prices.length > 0) {
+              avgPrice = prices.reduce((s: number, p: number) => s + p, 0) / prices.length;
+            }
+            const uniqueFarmers = new Set(cropsList.map((c: any) => c.farmer_id).filter(Boolean));
+            farmerCount = uniqueFarmers.size;
           }
         }
 
-        const ordersRes = await fetch(`${API_BASE}/orders?consumer_id=${user.id}`);
+        const ordersRes = await fetch(`${API_BASE}/orders?consumer_id=${encodeURIComponent(user.id)}`);
         if (ordersRes.ok) {
           const ordersList = await ordersRes.json();
           if (Array.isArray(ordersList)) {
-            myOrderCount = ordersList.filter((o: any) => o.status !== "delivered" && o.status !== "rejected").length;
+            const mine = ordersList.filter((o: any) => o.consumer_id === user.id || o.customer_id === user.id);
+            myOrderCount = mine.filter((o: any) => o.status !== "delivered" && o.status !== "rejected" && o.status !== "cancelled").length;
           }
         }
       } catch (err) {
         console.error("FastAPI stats fetch error:", err);
       }
 
-      setStats({
+      const nextStats = {
         products: cropCount,
         avgPrice: Math.round(avgPrice * 100) / 100,
         farmers: farmerCount,
         myOrders: myOrderCount,
+      };
+      setStats(nextStats);
+      contextService.setScreenData("consumerDashboard", {
+        ...nextStats,
+        allRecords: loadedCrops,
+        visibleRecords: loadedCrops,
+        availableActions: ["browse_marketplace", "check_orders", "list_crop_prices"],
       });
     } catch (err) {
       console.error("Consumer dashboard error:", err);

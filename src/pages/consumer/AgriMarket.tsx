@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { toast } from "sonner";
 import { MapPin, IndianRupee, Package, Wheat, ShoppingCart } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { contextService } from "@/services/voice/ContextService";
 
 interface MarketItem {
   farmer_id: string;
@@ -79,6 +80,26 @@ const AgriMarket = () => {
     if (sortBy === "yield_asc") result = [...result].sort((a, b) => a.total_yield - b.total_yield);
     return result;
   }, [items, cropFilter, regionFilter, sortBy]);
+
+  useEffect(() => {
+    const mapRec = (m: MarketItem) => ({
+      name: m.crop_name,
+      price: m.expected_price,
+      unit: "kg",
+      quantity: m.total_yield,
+      farmer_name: m.farmer_name,
+      region: m.region,
+      farming_type: m.farming_type,
+      farmer_id: m.farmer_id,
+    });
+    contextService.setScreenData("agriMarket", {
+      allRecords: items.map(mapRec),
+      visibleRecords: filtered.map(mapRec),
+      filters: { crop: cropFilter, region: regionFilter, sortBy },
+      selectedItem: orderItem ? mapRec(orderItem) : null,
+      availableActions: ["filter_crop", "filter_region", "sort_price", "place_order"],
+    });
+  }, [items, filtered, cropFilter, regionFilter, sortBy, orderItem]);
 
   const handlePlaceOrder = async () => {
     if (!user || !orderItem) return;

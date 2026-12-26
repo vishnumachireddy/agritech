@@ -13,6 +13,7 @@ import { Camera, Edit2, Save, X, Activity, Key, LogOut, CheckCircle2 } from "luc
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 const UnifiedProfile = () => {
     const { user, role, signOut } = useAuth();
@@ -64,6 +65,21 @@ const UnifiedProfile = () => {
             fetchProfile();
         }
     }, [user]);
+
+    // Publish ONLY non-sensitive profile metadata for voice context (never passwords/tokens)
+    useEffect(() => {
+        if (loading || !formData) return;
+        contextService.setScreenData("profile", {
+            role: role || "",
+            fullName: formData.full_name || "",
+            region: formData.region || "",
+            primaryCrops: formData.primary_crops || "",
+            landArea: formData.total_land_area || "",
+            soilType: formData.soil_type || "",
+            irrigationType: formData.irrigation_type || "",
+            availableActions: ["edit_profile", "update_location", "update_primary_crops"],
+        });
+    }, [loading, role, formData]);
 
     const fetchProfile = async () => {
         // Immediate optimistic display so user never waits

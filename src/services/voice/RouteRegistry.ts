@@ -232,8 +232,8 @@ export const ROUTE_REGISTRY: RouteEntry[] = [
     titleEn: "Consumer Dashboard",
     titleTe: "వినియోగదారుని డ్యాష్‌బోర్డ్",
     role: "consumer",
-    keywordsEn: ["consumer dashboard", "marketplace home", "buyer home"],
-    keywordsTe: ["వినియోగదారుని డ్యాష్‌బోర్డ్", "మార్కెట్‌ప్లేస్ హోమ్"],
+    keywordsEn: ["consumer dashboard", "marketplace home", "buyer home", "consumer home"],
+    keywordsTe: ["వినియోగదారుని డ్యాష్‌బోర్డ్", "మార్కెట్‌ప్లేస్ హోమ్", "buyer home"],
     descriptionEn: "Marketplace overview featuring fresh crops available directly from local farmers.",
     descriptionTe: "రైతుల నుండి నేరుగా తాజా పంట ఉత్పత్తులను కొనుగోలు చేసే డ్యాష్‌బోర్డ్.",
     suggestedActionsEn: ["Browse fresh crops", "View my orders"],
@@ -244,7 +244,7 @@ export const ROUTE_REGISTRY: RouteEntry[] = [
     titleEn: "Farmers Directory",
     titleTe: "రైతుల డైరెక్టరీ",
     role: "consumer",
-    keywordsEn: ["farmers directory", "farmers", "find farmers", "local farmers"],
+    keywordsEn: ["farmers directory", "farmers", "find farmers", "local farmers", "rythulu"],
     keywordsTe: ["రైతుల డైరెక్టరీ", "రైతులు", "స్థానిక రైతులు"],
     descriptionEn: "Connect directly with verified local farmers and explore their harvest offerings.",
     descriptionTe: "ధృవీకరించబడిన స్థానిక రైతులతో నేరుగా సంప్రదించి పంట ఉత్పత్తులను పొందండి.",
@@ -252,28 +252,112 @@ export const ROUTE_REGISTRY: RouteEntry[] = [
     suggestedActionsTe: ["ప్రాంతాల వారీగా రైతులను వెతకండి", "సేంద్రీయ రైతులను చూడండి"]
   },
   {
+    path: "/consumer/market",
+    titleEn: "Agri Market Prices",
+    titleTe: "అగ్రి మార్కెట్ ధరలు",
+    role: "consumer",
+    keywordsEn: ["agri market", "market prices", "msp", "mandi prices", "crop rates", "panta dharalu", "dhara"],
+    keywordsTe: ["అగ్రి మార్కెట్", "మార్కెట్ ధరలు", "మండి ధరలు", "పంట ధరలు", "ఎంఎస్‌పి"],
+    descriptionEn: "Live crop market prices, MSP comparisons, and available farm listings.",
+    descriptionTe: "ప్రత్యక్ష పంట మార్కెట్ ధరలు, ఎంఎస్‌పి మరియు అందుబాటులో ఉన్న రైతుల పంటలు.",
+    suggestedActionsEn: ["List all crop prices", "Check highest-priced crop", "Compare with MSP"],
+    suggestedActionsTe: ["అన్ని పంటల ధరలు చూడండి", "అత్యధిక ధర ఉన్న పంటను తెలుసుకోండి"]
+  },
+  {
     path: "/consumer/marketplace",
     titleEn: "Marketplace",
     titleTe: "మార్కెట్‌ప్లేస్",
     role: "consumer",
-    keywordsEn: ["marketplace", "buy crops", "store", "shop crops", "buy grain"],
+    keywordsEn: ["marketplace", "buy crops", "store", "shop crops", "buy grain", "panta konadam"],
     keywordsTe: ["మార్కెట్‌ప్లేస్", "పంటలు కొనండి", "షాపింగ్", "ధాన్యాలు"],
     descriptionEn: "Direct digital marketplace to purchase fresh grains, pulses, and vegetables with farm-to-table transparency.",
     descriptionTe: "రైతుల నుండి నేరుగా బియ్యం, పప్పులు, కూరగాయలను కొనుగోలు చేసే డిజిటల్ మార్కెట్.",
-    suggestedActionsEn: ["Search Organic Rice", "Filter by region"],
-    suggestedActionsTe: ["సేంద్రీయ బియ్యం వెతకండి", "ప్రాంతాల వారీగా ఫిల్టర్ చేయండి"]
+    suggestedActionsEn: ["Search crops", "Place an order", "Filter by region"],
+    suggestedActionsTe: ["పంటలు వెతకండి", "ఆర్డర్ చేయండి", "ప్రాంతాల వారీగా ఫిల్టర్ చేయండి"]
+  },
+  {
+    path: "/consumer/demand",
+    titleEn: "Demand & Trends",
+    titleTe: "డిమాండ్ & ట్రెండ్స్",
+    role: "consumer",
+    keywordsEn: ["demand trends", "trends", "consumer demand", "market trends", "price trends"],
+    keywordsTe: ["డిమాండ్ ట్రెండ్స్", "మార్కెట్ ట్రెండ్స్", "ధరల ట్రెండ్స్"],
+    descriptionEn: "Consumer demand trends and market movement analytics across crops.",
+    descriptionTe: "పంటల వారీగా మార్కెట్ డిమాండ్ మరియు ధరల ధోరణుల విశ్లేషణ.",
+    suggestedActionsEn: ["Read current demand trends", "Compare high-demand crops"],
+    suggestedActionsTe: ["ప్రస్తుత డిమాండ్ ధోరణులను చూడండి"]
+  },
+  {
+    path: "/consumer/bulk",
+    titleEn: "Bulk Orders",
+    titleTe: "బల్క్ ఆర్డర్లు",
+    role: "consumer",
+    keywordsEn: ["bulk orders", "bulk order", "bulk", "wholesale", "contract order"],
+    keywordsTe: ["బల్క్ ఆర్డర్లు", "బల్క్ ఆర్డర్", "హోల్‌సేల్", "పెద్ద ఆర్డర్లు"],
+    descriptionEn: "Manage bulk contract crop orders and track fulfillment percentages.",
+    descriptionTe: "బల్క్ కాంట్రాక్ట్ ఆర్డర్లు మరియు సరఫరా శాతాన్ని ట్రాక్ చేయండి.",
+    suggestedActionsEn: ["Check bulk fulfillment progress", "View remaining quantity"],
+    suggestedActionsTe: ["బల్క్ ఆర్డర్ శాతం చూడండి", "మిగిలిన పరిమాణం తెలుసుకోండి"]
+  },
+  {
+    path: "/consumer/spray-bookings",
+    titleEn: "Spray Operator Bookings",
+    titleTe: "స్ప్రే ఆపరేటర్ బుకింగ్స్",
+    role: "consumer",
+    keywordsEn: ["spray operator", "operator bookings", "provider bookings", "operator dashboard"],
+    keywordsTe: ["స్ప్రే ఆపరేటర్", "ఆపరేటర్ బుకింగ్స్"],
+    descriptionEn: "Operator dashboard for managing incoming drone and motorized pump spray requests.",
+    descriptionTe: "రైతుల నుండి వచ్చిన డ్రోన్ మరియు పంప్ స్ప్రే అభ్యర్థనలను నిర్వహించే ఆపరేటర్ డ్యాష్‌బోర్డ్.",
+    suggestedActionsEn: ["Review pending spray requests", "Inspect rejected requests"],
+    suggestedActionsTe: ["పెండింగ్ స్ప్రే అభ్యర్థనలను చూడండి"]
+  },
+  {
+    path: "/provider/spray-bookings",
+    titleEn: "Provider Dispatch Portal",
+    titleTe: "ప్రొవైడర్ డిస్పాచ్ పోర్టల్",
+    role: "consumer",
+    keywordsEn: ["provider dispatch", "dispatch portal", "provider bookings"],
+    keywordsTe: ["ప్రొవైడర్ పోర్టల్", "డిస్పాచ్ పోర్టల్"],
+    descriptionEn: "Accept, reject with reason, schedule, start, and complete field spraying jobs.",
+    descriptionTe: "స్ప్రే బుకింగ్స్‌ను ఆమోదించడం, తిరస్కరించడం, షెడ్యూల్ చేయడం మరియు పూర్తి చేయడం.",
+    suggestedActionsEn: ["Read pending requests", "Read rejected requests"],
+    suggestedActionsTe: ["పెండింగ్ అభ్యర్థనలు చదవండి"]
+  },
+  {
+    path: "/consumer/traceability",
+    titleEn: "Crop Traceability",
+    titleTe: "పంట ట్రేసబిలిటీ",
+    role: "consumer",
+    keywordsEn: ["traceability", "farm origin", "supply chain", "batch verification", "qr trace"],
+    keywordsTe: ["ట్రేసబిలిటీ", "పంట మూలం", "సప్లై చైన్"],
+    descriptionEn: "Trace crop batch origin, farmer harvest details, and verification steps.",
+    descriptionTe: "పంట ఎక్కడి నుండి వచ్చింది మరియు రైతు వివరాలను ధృవీకరించండి.",
+    suggestedActionsEn: ["Inspect batch records", "Verify origin details"],
+    suggestedActionsTe: ["బ్యాచ్ వివరాలు చూడండి"]
   },
   {
     path: "/consumer/orders",
     titleEn: "Consumer Orders",
     titleTe: "వినియోగదారుని ఆర్డర్లు",
     role: "consumer",
-    keywordsEn: ["my orders", "orders", "track order", "purchases", "order history"],
-    keywordsTe: ["నా ఆర్డర్లు", "ఆర్డర్లు", "ఆర్డర్ ట్రాకింగ్", "కొనుగోళ్లు"],
+    keywordsEn: ["my orders", "orders", "track order", "purchases", "order history", "logistics", "delivery tracking", "naa orders"],
+    keywordsTe: ["నా ఆర్డర్లు", "ఆర్డర్లు", "ఆర్డర్ ట్రాకింగ్", "కొనుగోళ్లు", "డెలివరీ ట్రాకింగ్", "లాజిస్టిక్స్"],
     descriptionEn: "Track the dispatch and live delivery progress of your crop orders.",
     descriptionTe: "మీరు కొనుగోలు చేసిన పంట ఆర్డర్ల డెలివరీ స్థితిని మరియు ట్రాకింగ్‌ను చూడండి.",
-    suggestedActionsEn: ["Track active delivery", "View past purchases"],
+    suggestedActionsEn: ["Track active delivery", "View past purchases", "Cancel pending order"],
     suggestedActionsTe: ["డెలివరీని ట్రాక్ చేయండి", "గత కొనుగోళ్లు చూడండి"]
+  },
+  {
+    path: "/consumer/profile",
+    titleEn: "Consumer Profile",
+    titleTe: "వినియోగదారుని ప్రొఫైల్",
+    role: "consumer",
+    keywordsEn: ["consumer profile", "buyer profile", "my account", "settings"],
+    keywordsTe: ["వినియోగదారుని ప్రొఫైల్", "నా ఖాతా"],
+    descriptionEn: "Manage your buyer contact details and delivery preferences.",
+    descriptionTe: "మీ ఖాతా మరియు డెలివరీ వివరాలను నిర్వహించండి.",
+    suggestedActionsEn: ["Review profile info", "Edit contact details"],
+    suggestedActionsTe: ["ప్రొఫైల్ వివరాలు చూడండి"]
   },
 
   // --- Public Routes ---
@@ -300,6 +384,18 @@ export const ROUTE_REGISTRY: RouteEntry[] = [
     descriptionTe: "మీ ఖాతాలోకి ప్రవేశించడానికి లాగిన్ పేజీ.",
     suggestedActionsEn: ["Enter your credentials", "Switch to Register"],
     suggestedActionsTe: ["మీ వివరాలు నమోదు చేయండి", "రిజిస్ట్రేషన్‌కు మారండి"]
+  },
+  {
+    path: "/auth/register",
+    titleEn: "Register",
+    titleTe: "నమోదు",
+    role: "public",
+    keywordsEn: ["register", "sign up", "create account", "new account"],
+    keywordsTe: ["నమోదు", "రిజిస్టర్", "కొత్త ఖాతా"],
+    descriptionEn: "Create a new AgroSmart AI farmer or consumer account.",
+    descriptionTe: "కొత్త అగ్రోస్మార్ట్ ఏఐ రైతు లేదా కొనుగోలుదారు ఖాతాను సృష్టించండి.",
+    suggestedActionsEn: ["Choose your role", "Verify email OTP"],
+    suggestedActionsTe: ["మీ పాత్రను ఎంచుకోండి", "ఈమెయిల్ ఓటీపీ ధృవీకరించండి"]
   }
 ];
 

@@ -4,6 +4,7 @@ import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { toast } from "sonner";
 import { API_BASE } from "@/config";
 import { useLanguage } from "@/hooks/useLanguage";
+import { contextService } from "@/services/voice/ContextService";
 
 interface Message {
   role: "bot" | "user";
@@ -28,6 +29,11 @@ const Fertilizer = () => {
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+    contextService.setScreenData("fertilizer", {
+      messageCount: messages.length,
+      lastBotReply: [...messages].reverse().find((m) => m.role === "bot")?.text || "",
+      availableActions: ["ask_fertilizer_question", "ask_npk_dosage"],
+    });
   }, [messages]);
 
   const handleSend = async () => {

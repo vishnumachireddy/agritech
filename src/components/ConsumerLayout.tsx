@@ -99,10 +99,10 @@ const ConsumerLayout = ({ children }: { children: ReactNode }) => {
         </SheetContent>
       </Sheet>
 
-      {/* Main Body with persistent desktop sidebar */}
-      <div className="flex flex-1 min-w-0">
+      {/* Main Body with persistent sticky desktop sidebar */}
+      <div className="flex flex-1 min-w-0 items-stretch">
         <ConsumerSidebar />
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-4 md:p-6">
+        <main className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 md:p-6">
           {children}
         </main>
       </div>

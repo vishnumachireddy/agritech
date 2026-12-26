@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts";
 import { Flame, TrendingUp, TrendingDown } from "lucide-react";
 import { AgriLoader } from "@/components/ui/agri-loader";
+import { contextService } from "@/services/voice/ContextService";
 
 interface OrderData {
   crop_name: string;
@@ -71,6 +72,15 @@ const DemandTrends = () => {
 
   const activeOrders = useMemo(() => orders.filter((o) => o.status !== "rejected"), [orders]);
   const cropNames = useMemo(() => [...new Set(activeOrders.map((o) => o.crop_name))].sort(), [activeOrders]);
+
+  useEffect(() => {
+    contextService.setScreenData("demandTrends", {
+      allRecords: orders,
+      visibleRecords: selectedCrop === "all" ? activeOrders : activeOrders.filter((o) => o.crop_name === selectedCrop),
+      filters: { crop: selectedCrop },
+      availableActions: ["filter_crop", "read_price_trends"],
+    });
+  }, [orders, activeOrders, selectedCrop]);
 
   // Price trends: avg price per day for selected crop
   const priceTrends = useMemo(() => {

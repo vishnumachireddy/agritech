@@ -87,7 +87,7 @@ const AppSidebar = ({ isMobile = false, onClose }: AppSidebarProps) => {
   }
 
   return (
-    <aside className="hidden lg:flex w-52 min-h-[calc(100vh-3.5rem)] bg-card border-r border-border flex-col py-4 px-3 shrink-0">
+    <aside className="hidden lg:flex w-52 sticky top-14 h-[calc(100vh-3.5rem)] self-start bg-card border-r border-border flex-col py-4 px-3 shrink-0">
       {content}
     </aside>
   );

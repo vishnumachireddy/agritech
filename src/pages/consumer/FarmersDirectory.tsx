@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { MapPin, Wheat, Ruler, Package, IndianRupee, Droplets } from "lucide-react";
 import { AgriLoader } from "@/components/ui/agri-loader";
+import { contextService } from "@/services/voice/ContextService";
 
 interface FarmerWithDetails {
   id: string;
@@ -66,6 +67,15 @@ const FarmersDirectory = () => {
       f.primary_crop.toLowerCase().includes(search.toLowerCase()) ||
       (f.region || "").toLowerCase().includes(search.toLowerCase())
   );
+
+  useEffect(() => {
+    contextService.setScreenData("farmersDirectory", {
+      allRecords: farmers,
+      visibleRecords: filtered,
+      searchQuery: search,
+      availableActions: ["search_farmers", "view_crop_details"],
+    });
+  }, [farmers, filtered, search]);
 
   return (
     <div className="space-y-6 animate-fade-in">

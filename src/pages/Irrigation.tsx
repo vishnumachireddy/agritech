@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Droplets, Clock } from "lucide-react";
 import { AgriLoader } from "@/components/ui/agri-loader";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { contextService } from "@/services/voice/ContextService";
 
 const Irrigation = () => {
   const { user } = useAuth();
@@ -50,6 +51,17 @@ const Irrigation = () => {
     };
     fetchData();
   }, [user]);
+
+  useEffect(() => {
+    if (loading) return;
+    contextService.setScreenData("irrigation", {
+      waterAvailability,
+      soilMoisture,
+      recommendedWater,
+      waterSavings,
+      availableActions: ["check_soil_moisture", "read_watering_schedule"],
+    });
+  }, [loading, waterAvailability, soilMoisture, recommendedWater, waterSavings]);
 
   const moistureOffset = 251.2 - (251.2 * soilMoisture) / 100;
 

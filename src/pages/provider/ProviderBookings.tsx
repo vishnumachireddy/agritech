@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Plane, CheckCircle2, Clock, MapPin, Calendar, Phone, ShieldCheck, XCircle, Play, AlertTriangle } from "lucide-react";
+import { Plane, CheckCircle2, Clock, MapPin, Calendar, ShieldCheck, XCircle, Play, AlertTriangle, RefreshCw } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { API_BASE } from "@/config";
+import { contextService } from "@/services/voice/ContextService";
 
 interface SprayBooking {
   id: string;
@@ -22,6 +23,8 @@ interface SprayBooking {
   preferred_time: string;
   field_location: string;
   additional_notes?: string;
+  rejection_reason?: string;
+  cancellation_reason?: string;
   provider_id: string;
   provider_name: string;
   provider_phone: string;
@@ -34,17 +37,23 @@ interface SprayBooking {
 const ProviderBookings = () => {
   const [bookings, setBookings] = useState<SprayBooking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [rejectionNotes, setRejectionNotes] = useState("");
 
   const fetchProviderBookings = async () => {
+    setApiError(null);
     try {
       const res = await fetch(`${API_BASE}/drone-bookings`);
-      if (res.ok) {
-        const data = await res.json();
-        setBookings(Array.isArray(data) ? data : []);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
-    } catch (err) {
+      const data = await res.json();
+      setBookings(Array.isArray(data) ? data : []);
+    } catch (err: any) {
       console.error("fetchProviderBookings error:", err);
+      setApiError(err?.message || "Failed to load spray bookings.");
     } finally {
       setLoading(false);
     }
@@ -60,20 +69,39 @@ const ProviderBookings = () => {
         fetchProviderBookings();
       }
     };
+    const handleVoiceRefresh = () => fetchProviderBookings();
 
     window.addEventListener("supabase_db_change", handleDbChange);
+    window.addEventListener("agrosmart_voice_refresh", handleVoiceRefresh);
     return () => {
       window.removeEventListener("supabase_db_change", handleDbChange);
+      window.removeEventListener("agrosmart_voice_refresh", handleVoiceRefresh);
     };
   }, []);
 
-  const handleUpdateStatus = async (bookingId: string, newStatus: string) => {
+  useEffect(() => {
+    const rejectedRecords = bookings.filter((b) =>
+      ["REJECTED", "CANCELLED"].includes(String(b.status || "").toUpperCase())
+    );
+    contextService.setScreenData("providerBookings", {
+      bookings,
+      allRecords: bookings,
+      visibleRecords: bookings,
+      rejectedRecords,
+      pendingCount: bookings.filter((b) => b.status === "PENDING").length,
+      completedCount: bookings.filter((b) => b.status === "COMPLETED").length,
+      rejectedCount: rejectedRecords.length,
+      availableActions: ["accept_booking", "reject_booking", "schedule_crew", "start_spraying", "complete_spraying"],
+    });
+  }, [bookings]);
+
+  const handleUpdateStatus = async (bookingId: string, newStatus: string, notes?: string) => {
     setUpdatingId(bookingId);
     try {
       const res = await fetch(`${API_BASE}/drone-bookings/${bookingId}/status`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus })
+        body: JSON.stringify({ status: newStatus, ...(notes?.trim() ? { notes: notes.trim() } : {}) })
       });
 
       if (!res.ok) {
@@ -81,6 +109,8 @@ const ProviderBookings = () => {
         throw new Error(errData.detail || "Failed to update booking status");
       }
 
+      setRejectingId(null);
+      setRejectionNotes("");
       toast.success(`Booking status updated to ${newStatus}. Live WebSocket update sent to farmer!`);
       fetchProviderBookings();
     } catch (err: any) {
@@ -132,6 +162,17 @@ const ProviderBookings = () => {
         <Badge variant="outline" className="self-start sm:self-auto text-xs py-1 px-3">Operator Role Active</Badge>
       </div>
 
+      {apiError && (
+        <div className="p-4 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" /> {apiError}
+          </span>
+          <Button size="sm" variant="outline" onClick={fetchProviderBookings} className="self-start sm:self-auto shrink-0 gap-1.5 border-destructive/40 text-destructive">
+            <RefreshCw className="w-3.5 h-3.5" /> Retry
+          </Button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
         {bookings.length === 0 ? (
           <Card className="col-span-full border-dashed">
@@ -178,6 +219,16 @@ const ProviderBookings = () => {
                   <p className="flex items-center gap-1">
                     <MapPin className="w-3.5 h-3.5 text-primary shrink-0" /> <span className="font-semibold text-foreground">Location:</span> {b.field_location}
                   </p>
+                  {b.rejection_reason && (
+                    <p className="bg-destructive/10 text-destructive p-2 rounded border border-destructive/20 text-xs">
+                      <strong>Rejection reason:</strong> {b.rejection_reason}
+                    </p>
+                  )}
+                  {b.cancellation_reason && (
+                    <p className="bg-muted text-muted-foreground p-2 rounded border border-border text-xs">
+                      <strong>Cancellation reason:</strong> {b.cancellation_reason}
+                    </p>
+                  )}
                   {b.additional_notes && (
                     <p className="bg-amber-500/10 text-amber-700 p-2 rounded border border-amber-500/20 text-xs">
                       <strong>Notes:</strong> {b.additional_notes}
@@ -188,6 +239,35 @@ const ProviderBookings = () => {
                 {/* Operator Actions State Machine Controls */}
                 <div className="pt-2 border-t flex flex-wrap gap-2">
                   {b.status === "PENDING" && (
+                    rejectingId === b.id ? (
+                      <div className="w-full space-y-2">
+                        <Input
+                          value={rejectionNotes}
+                          onChange={(e) => setRejectionNotes(e.target.value)}
+                          placeholder="Optional rejection reason (shared with farmer)"
+                          className="h-9 text-xs"
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={updatingId === b.id}
+                            onClick={() => handleUpdateStatus(b.id, "REJECTED", rejectionNotes)}
+                            className="flex-1 h-9 text-xs"
+                          >
+                            Confirm Reject
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => { setRejectingId(null); setRejectionNotes(""); }}
+                            className="h-9 text-xs"
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
                     <>
                       <Button
                         size="sm"
@@ -202,12 +282,13 @@ const ProviderBookings = () => {
                         size="sm"
                         variant="outline"
                         disabled={updatingId === b.id}
-                        onClick={() => handleUpdateStatus(b.id, "REJECTED")}
+                        onClick={() => { setRejectingId(b.id); setRejectionNotes(""); }}
                         className="flex-1 text-destructive hover:bg-destructive/10 gap-1 h-9 touch-target"
                       >
                         <XCircle className="w-3.5 h-3.5" /> Reject
                       </Button>
                     </>
+                    )
                   )}
 
                   {b.status === "ACCEPTED" && (
