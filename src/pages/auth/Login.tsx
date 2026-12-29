@@ -66,12 +66,6 @@ const Login = () => {
     }
   };
 
-  const fillDemo = (demoEmail: string, demoPass: string, roleLabel: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    toast.info(`Filled ${roleLabel} demo credentials. Click "Sign In" to proceed.`);
-  };
-
   return (
     <div className="min-h-screen flex items-center justify-center bg-background p-3 sm:p-4">
       <Card className="w-full max-w-md shadow-md border-border">
@@ -103,40 +97,6 @@ const Login = () => {
               )}
             </Button>
           </form>
-
-          {/* Demo Account Fill Shortcuts */}
-          <div className="mt-6 pt-5 border-t border-border space-y-3">
-            <div className="text-center">
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Testing Demo Accounts (Auto-fill)
-              </span>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                Clicking fills demo credentials into the form above so you can click Sign In.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full text-xs font-medium border-primary/30 hover:bg-primary/10 hover:text-primary flex flex-col h-auto py-2.5"
-                onClick={() => fillDemo("farmer@agri.com", "farmer123", "Farmer")}
-              >
-                <span className="font-bold text-foreground">🚜 Auto-fill Farmer Demo</span>
-                <span className="text-[10px] text-muted-foreground">farmer@agri.com</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full text-xs font-medium border-foreground/20 hover:bg-muted hover:text-foreground flex flex-col h-auto py-2.5"
-                onClick={() => fillDemo("consumer@agri.com", "consumer123", "Consumer")}
-              >
-                <span className="font-bold text-foreground">🛒 Auto-fill Consumer Demo</span>
-                <span className="text-[10px] text-muted-foreground">consumer@agri.com</span>
-              </Button>
-            </div>
-          </div>
 
           <p className="text-center text-sm text-muted-foreground mt-4">
             Don't have an account?{" "}
