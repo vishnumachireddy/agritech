@@ -155,9 +155,10 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     setScreenCaptureSupported(screenCaptureService.isSupported());
     const unsub = screenCaptureService.subscribe((st) => setScreenCaptureState(st));
 
-    // Probe server Whisper availability once for accurate Telugu + mixed-language auto-detect STT
+    // Probe server Whisper & Neural Telugu TTS availability once
     void actionRegistry.fetchVoiceCapabilities().then((caps) => {
       speechRecognitionService.setWhisperAvailable(caps.whisper_available);
+      speechSynthesisService.setServerTtsAvailable(caps.tts_available);
       setWhisperAvailable(caps.whisper_available);
       setIsSupported(speechRecognitionService.isSupported());
     });

@@ -225,7 +225,7 @@ const DroneBookingHistory = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-16">
+      <div className="flex items-center justify-center py-10">
         <AgriLoader variant="plant" size="lg" layout="stack" label="Preparing your dashboard..." />
       </div>
     );
@@ -321,7 +321,7 @@ const DroneBookingHistory = () => {
       {/* Full-width balanced grid — eliminates single-column whitespace */}
       {filtered.length === 0 ? (
         <Card className="border-dashed">
-          <CardContent className="py-14 text-center text-muted-foreground text-sm">
+          <CardContent className="py-10 text-center text-muted-foreground text-sm">
             <Wrench className="w-8 h-8 mx-auto mb-3 opacity-30" strokeWidth={1.5} />
             <p className="font-medium text-foreground">No matching spray bookings</p>
             <p className="text-xs mt-1">

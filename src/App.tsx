@@ -61,7 +61,7 @@ const queryClient = new QueryClient({
 });
 
 const RouteLoader = () => (
-  <div className="min-h-[50vh] flex items-center justify-center">
+  <div className="min-h-[220px] py-12 flex items-center justify-center">
     <AgriLoader variant="plant" size="lg" layout="stack" label="Preparing your dashboard..." />
   </div>
 );

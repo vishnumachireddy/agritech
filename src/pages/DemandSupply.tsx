@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { BarChart3, AlertCircle, ArrowRight, CheckCircle, MapPin, TrendingUp, Star, Package, Users, Calendar, Sprout, Plus, Edit3, CheckCircle2, Sparkles } from "lucide-react";
+import { useLanguage } from "@/hooks/useLanguage";
+import { BarChart3, AlertCircle, ArrowRight, CheckCircle, MapPin, TrendingUp, Star, Package, Users, Calendar, Sprout, Plus, Edit3, CheckCircle2 } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -69,8 +70,31 @@ const getTodayKolkataString = () => {
 
 const DemandSupply = () => {
   const { user } = useAuth();
+  const { isTelugu } = useLanguage();
   const todayDateStr = getTodayKolkataString();
   const [tab, setTab] = useState<"production" | "market_demand" | "regions" | "buyers">("production");
+
+  useEffect(() => {
+    const onSwitchTab = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      const target = detail?.tab;
+      const order: Array<"production" | "market_demand" | "regions" | "buyers"> = [
+        "production",
+        "market_demand",
+        "regions",
+        "buyers",
+      ];
+      if (target === "next") {
+        setTab((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+      } else if (target === "prev") {
+        setTab((prev) => order[(order.indexOf(prev) - 1 + order.length) % order.length]);
+      } else if (order.includes(target)) {
+        setTab(target);
+      }
+    };
+    window.addEventListener("agrosmart_switch_demand_tab", onSwitchTab);
+    return () => window.removeEventListener("agrosmart_switch_demand_tab", onSwitchTab);
+  }, []);
   const [regions, setRegions] = useState<RegionDemand[]>([]);
   const [buyers, setBuyers] = useState<FarmerBuyer[]>([]);
   const [marketDemands, setMarketDemands] = useState<MarketDemand[]>([]);
@@ -505,38 +529,51 @@ const DemandSupply = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-border overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0">
+      <div
+        role="tablist"
+        aria-label="Demand and supply sections"
+        className="flex border-b border-border overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0"
+      >
         {[
-          { key: "production" as const, label: "My Production Availability", icon: Sprout },
-          { key: "market_demand" as const, label: "Market Demand", icon: Package },
-          { key: "regions" as const, label: "High Demand Regions", icon: TrendingUp },
-          { key: "buyers" as const, label: "Bulk Buyers", icon: Star },
+          { key: "production" as const, label: isTelugu ? "నా ఉత్పత్తి లభ్యత" : "My Production Availability", icon: Sprout },
+          { key: "market_demand" as const, label: isTelugu ? "మార్కెట్ డిమాండ్" : "Market Demand", icon: Package },
+          { key: "regions" as const, label: isTelugu ? "అధిక డిమాండ్ ప్రాంతాలు" : "High Demand Regions", icon: TrendingUp },
+          { key: "buyers" as const, label: isTelugu ? "బల్క్ కొనుగోలుదారులు" : "Bulk Buyers", icon: Star },
         ].map((t) => (
           <button
             key={t.key}
+            type="button"
+            role="tab"
+            translate="no"
+            data-tab-key={t.key}
+            aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${tab === t.key ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
+            className={`notranslate flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === t.key
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
           >
-            <t.icon className="w-4 h-4 flex-shrink-0" /> {t.label}
+            <t.icon className="w-4 h-4 flex-shrink-0" />
+            <span>{t.label}</span>
           </button>
         ))}
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-12">
+        <div className="flex justify-center py-8">
           <AgriLoader variant="market" size="lg" layout="stack" label="Fetching market prices..." />
         </div>
       ) : tab === "production" ? (
         <div className="space-y-4">
-          <div className="flex justify-between items-center text-xs text-muted-foreground">
+          <div className="flex flex-wrap justify-between items-center gap-2 text-xs text-muted-foreground">
             <span>Your published production batches available for consumer bulk ordering</span>
             <span>Real-time buyer notifications active</span>
           </div>
 
           {myCrops.length === 0 ? (
             <Card className="border-dashed">
-              <CardContent className="py-12 text-center">
+              <CardContent className="py-8 text-center">
                 <Sprout className="w-12 h-12 mx-auto text-muted-foreground mb-4 opacity-20" />
                 <h3 className="text-lg font-medium">No production batches published yet</h3>
                 <p className="text-muted-foreground text-xs mt-1 mb-4">
@@ -629,12 +666,12 @@ const DemandSupply = () => {
       ) : tab === "market_demand" ? (
         marketDemands.length === 0 ? (
           <Card className="border-dashed">
-            <CardContent className="py-12 text-center text-muted-foreground">
+            <CardContent className="py-8 text-center text-muted-foreground">
               No active bulk demands at the moment. Check back soon.
             </CardContent>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {marketDemands.map((demand) => (
               <Card key={demand.id} className="overflow-hidden border-border hover:border-primary/30 transition-all card-shadow">
                 <CardHeader className="pb-3 flex-row justify-between items-start space-y-0">

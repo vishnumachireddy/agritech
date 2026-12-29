@@ -194,28 +194,7 @@ const BulkOrders = () => {
         }
       });
 
-      let rawOrders = Array.from(combinedMap.values());
-
-      if (rawOrders.length === 0) {
-        rawOrders = [
-          {
-            id: "bulk-901",
-            customer_id: user?.id || "consumer-demo-1",
-            consumer_id: user?.id || "consumer-demo-1",
-            crop_name: "Organic Sona Masoori Rice",
-            quantity_required: 1000,
-            fulfilled_quantity: 250,
-            total_committed: 250,
-            unit: "kg",
-            region: "Andhra Pradesh",
-            expected_delivery_start: "2026-03-01",
-            expected_delivery_end: "2026-03-15",
-            status: "open",
-            farmer_name: "Ramesh Kumar",
-            created_at: new Date().toISOString(),
-          }
-        ];
-      }
+      const rawOrders = Array.from(combinedMap.values());
 
       const processedOrders: BulkOrder[] = rawOrders.map((order: any) => {
         const total = Number(order.quantity_required ?? order.quantity ?? 100);

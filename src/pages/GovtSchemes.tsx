@@ -116,13 +116,13 @@ const GovtSchemes = () => {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-16">
+        <div className="flex items-center justify-center py-10">
           <AgriLoader variant="plant" size="lg" layout="stack" label="Loading schemes..." />
         </div>
       ) : error ? (
-        <div className="text-center py-16 text-destructive text-sm">Failed to load schemes: {error}</div>
+        <div className="text-center py-10 text-destructive text-sm">Failed to load schemes: {error}</div>
       ) : filtered.length === 0 ? (
-        <div className="text-center py-16 text-muted-foreground text-sm">No schemes found matching your criteria.</div>
+        <div className="text-center py-10 text-muted-foreground text-sm">No schemes found matching your criteria.</div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((s) => {

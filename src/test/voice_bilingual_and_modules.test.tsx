@@ -205,11 +205,16 @@ describe("Bilingual Telugu + English Voice & Live Screen Sync", () => {
     expect(livePrice.data[0].price).toBe(68);
   });
 
-  it("never picks an English voice for Telugu script in SpeechSynthesisService", () => {
+  it("uses Neural Telugu TTS when enabled and never picks an English voice for Telugu script", () => {
     const fakeEnglishOnly = [{ name: "Microsoft David - English (US)", lang: "en-US" }] as unknown as SpeechSynthesisVoice[];
     (speechSynthesisService as any).voices = fakeEnglishOnly;
     (speechSynthesisService as any).synth = { getVoices: () => fakeEnglishOnly };
 
+    speechSynthesisService.setServerTtsAvailable(true);
+    expect(speechSynthesisService.hasTeluguVoice()).toBe(true);
+    expect(speechSynthesisService.getTeluguVoiceName()).toBe("te-IN-ShrutiNeural");
+
+    speechSynthesisService.setServerTtsAvailable(false);
     expect(speechSynthesisService.hasTeluguVoice()).toBe(false);
     expect(speechSynthesisService.getTeluguVoiceName()).toBeNull();
 
@@ -222,6 +227,35 @@ describe("Bilingual Telugu + English Voice & Live Screen Sync", () => {
 
     expect(speechSynthesisService.hasTeluguVoice()).toBe(true);
     expect(speechSynthesisService.getTeluguVoiceName()).toContain("Shruti");
+  });
+
+  it("switches Demand & Supply internal tabs via English and Telugu voice commands", async () => {
+    const events: string[] = [];
+    const listener = (e: Event) => events.push((e as CustomEvent).detail?.tab);
+    window.addEventListener("agrosmart_switch_demand_tab", listener);
+    try {
+      const r1 = await intentResolver.resolve("Market Demand", {
+        currentPath: "/farmer/demand-supply",
+        language: "en",
+      });
+      expect(r1.type).toBe("ui_action");
+
+      const r2 = await intentResolver.resolve("అధిక డిమాండ్ ప్రాంతాలు", {
+        currentPath: "/farmer/demand-supply",
+        language: "te",
+      });
+      expect(r2.effectiveLanguage).toBe("te");
+
+      const r3 = await intentResolver.resolve("next tab", {
+        currentPath: "/farmer/demand-supply",
+        language: "en",
+      });
+      expect(r3.type).toBe("ui_action");
+
+      expect(events).toEqual(["market_demand", "regions", "next"]);
+    } finally {
+      window.removeEventListener("agrosmart_switch_demand_tab", listener);
+    }
   });
 
   it("includes AgriChrono computed expected harvest date in live context snippet", () => {

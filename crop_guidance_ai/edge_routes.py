@@ -1151,14 +1151,112 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
     return snapshot
 
 
+_TTS_CACHE: dict = {}
+_TTS_CACHE_MAX = 64
+
+
+class VoiceTTSRequest(BaseModel):
+    text: str
+    language: Optional[str] = "auto"  # "auto" | "te" | "en"
+    voice: Optional[str] = None
+
+
+def _is_edge_tts_available() -> bool:
+    try:
+        import edge_tts  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _clean_text_for_tts(text: str, lang: str) -> str:
+    s = re.sub(r"```[\s\S]*?```", "", text or "")
+    s = re.sub(r"[*_#`~•]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if lang == "te":
+        s = re.sub(r"₹\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*/\s*(?:kg|Kg)", r"\1 రూపాయలు కిలోకు", s)
+        s = re.sub(r"₹\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*/\s*(?:acre|ac)", r"\1 రూపాయలు ఎకరాకు", s, flags=re.IGNORECASE)
+        s = re.sub(r"₹\s*", "రూపాయలు ", s)
+        s = s.replace("°C", " డిగ్రీల సెల్సియస్").replace("%", " శాతం")
+        s = re.sub(r"km/h", " కిలోమీటర్లు ప్రతి గంటకు", s, flags=re.IGNORECASE)
+        s = re.sub(r"\bacres?\b", "ఎకరాలు", s, flags=re.IGNORECASE)
+    else:
+        s = re.sub(r"₹\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*/\s*kg", r"\1 rupees per kg", s, flags=re.IGNORECASE)
+        s = re.sub(r"₹\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*/\s*(?:acre|ac)", r"\1 rupees per acre", s, flags=re.IGNORECASE)
+        s = re.sub(r"₹\s*", "Rupees ", s)
+        s = s.replace("°C", " degrees Celsius").replace("%", " percent")
+        s = re.sub(r"km/h", " kilometers per hour", s, flags=re.IGNORECASE)
+    return s[:900]
+
+
 @weather_router.get("/api/voice/capabilities")
 async def voice_capabilities():
     groq_ok = bool(os.getenv("GROQ_API_KEY"))
+    tts_ok = _is_edge_tts_available()
     return {
         "llm_available": groq_ok,
         "whisper_available": groq_ok,
+        "tts_available": tts_ok,
+        "tts_voices": {"te": "te-IN-ShrutiNeural", "en": "en-IN-NeerjaNeural"} if tts_ok else {},
         "supported_languages": ["en", "te", "mixed"],
     }
+
+
+@weather_router.post("/api/voice/tts")
+async def voice_tts(req: VoiceTTSRequest):
+    """
+    Server-side Neural Text-to-Speech (edge-tts) so Telugu and Indian English speak naturally
+    on every desktop & mobile browser even when the OS has no Telugu voice pack installed.
+    """
+    from fastapi.responses import Response
+    try:
+        import edge_tts
+    except Exception:
+        raise HTTPException(status_code=503, detail="Neural TTS engine (edge-tts) is not installed on server.")
+
+    raw_text = (req.text or "").strip()
+    if not raw_text:
+        raise HTTPException(status_code=400, detail="Text is required for speech synthesis.")
+
+    req_lang = (req.language or "auto").lower()
+    if req_lang == "te" or (req_lang == "auto" and _detect_telugu_script(raw_text)):
+        lang = "te"
+    elif req_lang == "en":
+        lang = "en"
+    else:
+        lang = "te" if _detect_telugu_script(raw_text) else "en"
+
+    clean_text = _clean_text_for_tts(raw_text, lang)
+    if not clean_text:
+        raise HTTPException(status_code=400, detail="No speakable text provided.")
+
+    candidate_voices = (
+        [req.voice] if req.voice else (["te-IN-ShrutiNeural", "te-IN-MohanNeural"] if lang == "te" else ["en-IN-NeerjaNeural", "en-IN-PrabhatNeural"])
+    )
+    cache_key = (lang, candidate_voices[0], clean_text)
+    if cache_key in _TTS_CACHE:
+        return Response(content=_TTS_CACHE[cache_key], media_type="audio/mpeg", headers={"X-TTS-Cache": "HIT", "X-TTS-Voice": candidate_voices[0]})
+
+    last_err = None
+    for voice_name in candidate_voices:
+        try:
+            comm = edge_tts.Communicate(clean_text, voice_name)
+            audio_chunks = []
+            async for msg in comm.stream():
+                if msg.get("type") == "audio":
+                    audio_chunks.append(msg["data"])
+            audio_bytes = b"".join(audio_chunks)
+            if audio_bytes:
+                if len(_TTS_CACHE) >= _TTS_CACHE_MAX:
+                    oldest_key = next(iter(_TTS_CACHE))
+                    _TTS_CACHE.pop(oldest_key, None)
+                _TTS_CACHE[cache_key] = audio_bytes
+                return Response(content=audio_bytes, media_type="audio/mpeg", headers={"X-TTS-Cache": "MISS", "X-TTS-Voice": voice_name})
+        except Exception as exc:
+            last_err = exc
+            print(f"edge-tts failed with {voice_name}: {exc}")
+
+    raise HTTPException(status_code=503, detail=f"Speech synthesis unavailable: {last_err}")
 
 
 @weather_router.get("/api/voice/live-summary")

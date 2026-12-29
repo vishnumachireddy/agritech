@@ -325,12 +325,19 @@ const CropScanner = () => {
         <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border h-fit">
           <h2 className="font-semibold text-sm mb-4">1. Capture or Upload Image</h2>
 
-          <div className="mb-4">
-            <label className="text-xs font-bold text-muted-foreground uppercase mb-1.5 block">Optional: Select Crop Type</label>
+          <div className="mb-4 space-y-2">
+            <label className="text-xs font-bold text-muted-foreground uppercase block">Optional: Select Crop Type</label>
             <select
-              value={selectedCrop}
-              onChange={(e) => setSelectedCrop(e.target.value)}
-              className="w-full bg-muted/50 border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+              translate="no"
+              value={["", "Tomato", "Potato", "Rice", "Cotton", "Maize", "Chilli", "Groundnut", "Wheat", "Sugarcane"].includes(selectedCrop) ? selectedCrop : "__manual__"}
+              onChange={(e) => {
+                if (e.target.value === "__manual__") {
+                  setSelectedCrop("Custom crop");
+                } else {
+                  setSelectedCrop(e.target.value);
+                }
+              }}
+              className="notranslate w-full bg-muted/50 border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
             >
               <option value="">Auto-Detect Crop</option>
               <option value="Tomato">Tomato</option>
@@ -338,7 +345,21 @@ const CropScanner = () => {
               <option value="Rice">Rice</option>
               <option value="Cotton">Cotton</option>
               <option value="Maize">Maize</option>
+              <option value="Chilli">Chilli</option>
+              <option value="Groundnut">Groundnut</option>
+              <option value="Wheat">Wheat</option>
+              <option value="Sugarcane">Sugarcane</option>
+              <option value="__manual__">Other (Enter manually)</option>
             </select>
+            {selectedCrop && !["Tomato", "Potato", "Rice", "Cotton", "Maize", "Chilli", "Groundnut", "Wheat", "Sugarcane"].includes(selectedCrop) && (
+              <input
+                type="text"
+                value={selectedCrop === "Custom crop" ? "" : selectedCrop}
+                onChange={(e) => setSelectedCrop(e.target.value)}
+                placeholder="Enter crop name manually (e.g. Turmeric, Banana)"
+                className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+            )}
           </div>
 
           <input
@@ -412,8 +433,8 @@ const CropScanner = () => {
         </div>
 
         {/* Results */}
-        <div className="lg:col-span-3 bg-card rounded-xl border border-border overflow-hidden flex flex-col min-h-[420px] sm:min-h-[500px]">
-          <div className="bg-muted/30 px-6 py-4 border-b border-border flex justify-between items-center">
+        <div className="lg:col-span-3 bg-card rounded-xl border border-border overflow-hidden flex flex-col min-h-[260px]">
+          <div className="bg-muted/30 px-4 sm:px-6 py-3.5 border-b border-border flex justify-between items-center">
             <h2 className="font-semibold text-sm">2. AI Diagnostic Report</h2>
             {result && (
               <div className="flex items-center gap-2">
@@ -427,9 +448,9 @@ const CropScanner = () => {
             )}
           </div>
 
-          <div className="p-6 flex-1 bg-card">
+          <div className="p-4 sm:p-6 flex-1 bg-card">
             {loading && (
-              <div className="flex flex-col items-center justify-center text-center py-20 h-full gap-3">
+              <div className="flex flex-col items-center justify-center text-center py-10 sm:py-12 gap-3">
                 <AgriLoader
                   variant="scanner"
                   size="lg"
@@ -441,7 +462,7 @@ const CropScanner = () => {
             )}
 
             {!loading && !result && (
-              <div className="flex flex-col items-center justify-center text-center py-20 h-full text-muted-foreground">
+              <div className="flex flex-col items-center justify-center text-center py-10 sm:py-12 text-muted-foreground">
                 <ShieldAlert className="w-12 h-12 mb-4 opacity-20" />
                 <p className="font-medium">Ready for Diagnostic</p>
                 <p className="text-sm mt-1 max-w-[200px] mx-auto">Upload a clear photo of the leaf or affected area for processing.</p>

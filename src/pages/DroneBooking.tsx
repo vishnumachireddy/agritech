@@ -284,6 +284,11 @@ const DroneBooking = () => {
   ]);
 
   const handleSubmitBooking = async () => {
+    const resolvedCrop = crop === "__manual__" ? "" : crop.trim();
+    if (!resolvedCrop) {
+      toast.error("Please enter or select a crop name");
+      return;
+    }
     if (!fieldArea || parseFloat(fieldArea) <= 0) {
       toast.error("Please enter a valid field area (> 0)");
       return;
@@ -308,7 +313,7 @@ const DroneBooking = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           spray_type: sprayType,
-          crop: crop,
+          crop: resolvedCrop,
           field_area: parseFloat(fieldArea),
           area_unit: "Acres",
           booking_date: bookingDate,
@@ -406,17 +411,50 @@ const DroneBooking = () => {
 
             <div className="space-y-2">
               <Label htmlFor="crop">Crop Name *</Label>
-              <Select value={crop} onValueChange={setCrop}>
-                <SelectTrigger id="crop"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Organic Sona Masoori Rice">Organic Sona Masoori Rice</SelectItem>
-                  <SelectItem value="Raw Cotton Bales">Raw Cotton Bales</SelectItem>
-                  <SelectItem value="Sharbati Wheat">Sharbati Wheat</SelectItem>
-                  <SelectItem value="Hybrid Maize">Hybrid Maize</SelectItem>
-                  <SelectItem value="Red Chili">Red Chili</SelectItem>
-                  <SelectItem value="Sugarcane">Sugarcane</SelectItem>
-                </SelectContent>
-              </Select>
+              {(() => {
+                const presetCrops = [
+                  "Organic Sona Masoori Rice",
+                  "Raw Cotton Bales",
+                  "Sharbati Wheat",
+                  "Hybrid Maize",
+                  "Red Chili",
+                  "Sugarcane",
+                  "Tomato",
+                  "Groundnut",
+                ];
+                const isCustom = crop === "__manual__" || (crop !== "" && !presetCrops.includes(crop));
+                return (
+                  <>
+                    <select
+                      id="crop"
+                      translate="no"
+                      value={isCustom ? "__manual__" : crop}
+                      onChange={(e) => {
+                        if (e.target.value === "__manual__") {
+                          setCrop("__manual__");
+                        } else {
+                          setCrop(e.target.value);
+                        }
+                      }}
+                      className="notranslate flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+                    >
+                      {presetCrops.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                      <option value="__manual__">Other (Enter manually)</option>
+                    </select>
+                    {isCustom && (
+                      <Input
+                        id="crop_manual"
+                        value={crop === "__manual__" ? "" : crop}
+                        onChange={(e) => setCrop(e.target.value)}
+                        placeholder="Type crop name (e.g. Turmeric, Banana)"
+                        required
+                      />
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             <div className="space-y-2">

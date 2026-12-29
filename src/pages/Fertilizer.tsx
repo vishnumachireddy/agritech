@@ -111,7 +111,7 @@ const Fertilizer = () => {
         </span>
       </div>
 
-      <div className="max-w-2xl mx-auto bg-card rounded-xl card-shadow border border-border flex flex-col h-[calc(100dvh-230px)] min-h-[420px] max-h-[650px]">
+      <div className="max-w-2xl mx-auto bg-card rounded-xl card-shadow border border-border flex flex-col h-[calc(100dvh-230px)] min-h-[340px] max-h-[620px]">
         <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4">
           {messages.map((m, i) => (
             <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>

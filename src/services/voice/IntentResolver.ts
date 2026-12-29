@@ -1545,6 +1545,60 @@ export class IntentResolver {
       };
     }
 
+    // 26b. Demand & Supply Internal Tab Switching (English + Telugu)
+    if (context.currentPath.startsWith("/farmer/demand-supply")) {
+      const dsTabMap: Array<{ key: "production" | "market_demand" | "regions" | "buyers" | "next" | "prev"; match: boolean; en: string; te: string }> = [
+        {
+          key: "market_demand",
+          match: /\b(market demand|open demand|bulk demand)\b/i.test(lower) || /మార్కెట్ డిమాండ్|డిమాండ్ చూపించు/.test(text),
+          en: "Switched to Market Demand tab.",
+          te: "మార్కెట్ డిమాండ్ ట్యాబ్‌కు మార్చాను.",
+        },
+        {
+          key: "regions",
+          match: /\b(high demand region|regions?|shortage)\b/i.test(lower) || /అధిక డిమాండ్|ప్రాంతాలు|కొరత/.test(text),
+          en: "Switched to High Demand Regions tab.",
+          te: "అధిక డిమాండ్ ప్రాంతాల ట్యాబ్‌కు మార్చాను.",
+        },
+        {
+          key: "buyers",
+          match: /\b(bulk buyers?|buyers?)\b/i.test(lower) || /బల్క్ కొనుగోలుదారులు|కొనుగోలుదారులు|బయ్యర్లు/.test(text),
+          en: "Switched to Bulk Buyers tab.",
+          te: "బల్క్ కొనుగోలుదారుల ట్యాబ్‌కు మార్చాను.",
+        },
+        {
+          key: "production",
+          match: /\b(my production|production availability|my crops)\b/i.test(lower) || /నా ఉత్పత్తి|ఉత్పత్తి లభ్యత/.test(text),
+          en: "Switched to My Production Availability tab.",
+          te: "నా ఉత్పత్తి లభ్యత ట్యాబ్‌కు మార్చాను.",
+        },
+        {
+          key: "next",
+          match: /\b(next tab|next section|move next|go next|next)\b/i.test(lower) || /తదుపరి ట్యాబ్|తర్వాత|నెక్స్ట్/.test(text),
+          en: "Moved to the next section in Demand & Supply.",
+          te: "డిమాండ్ & సరఫరాలోని తదుపరి విభాగానికి మార్చాను.",
+        },
+        {
+          key: "prev",
+          match: /\b(previous tab|prev tab|previous section|back tab)\b/i.test(lower) || /ముందు ట్యాబ్|వెనక్కి/.test(text),
+          en: "Moved to the previous section in Demand & Supply.",
+          te: "ముందు విభాగానికి మార్చాను.",
+        },
+      ];
+      const hit = dsTabMap.find((entry) => entry.match);
+      if (hit) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("agrosmart_switch_demand_tab", { detail: { tab: hit.key } }));
+        }
+        return {
+          type: "ui_action",
+          effectiveLanguage: lang,
+          spokenResponseEn: hit.en,
+          spokenResponseTe: hit.te,
+        };
+      }
+    }
+
     // 27. General Route Name Navigation Fallback (ONLY if the user isn't asking a data question or follow-up!)
     const isQuestionLike =
       text.includes("?") ||

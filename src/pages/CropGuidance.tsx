@@ -603,7 +603,7 @@ const TabChat = () => {
   };
 
   return (
-    <Card className="card-shadow border-border h-[calc(100dvh-260px)] min-h-[420px] max-h-[650px] flex flex-col">
+    <Card className="card-shadow border-border h-[calc(100dvh-240px)] min-h-[340px] max-h-[620px] flex flex-col">
       <CardHeader className="py-3 sm:py-4 px-4 sm:px-6 border-b bg-muted/10">
         <CardTitle className="text-base sm:text-lg flex items-center gap-2"><MessageSquare className="w-5 h-5 text-primary" /> AI Advisory Chat</CardTitle>
         <CardDescription className="text-xs sm:text-sm">Direct interactive console utilizing independent ML algorithms</CardDescription>

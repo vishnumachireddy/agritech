@@ -125,11 +125,24 @@ const formatIsoDate = (baseIso: string, offsetDays: number): string => {
 
 const AgriChrono = () => {
   const [selectedCrop, setSelectedCrop] = useState(CROPS[0].id);
+  const [customCropName, setCustomCropName] = useState("");
+  const [customDurationDays, setCustomDurationDays] = useState("100");
   const [sowingDate, setSowingDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [region, setRegion] = useState(CROPS[0].region);
   const [isActive, setIsActive] = useState(true);
 
-  const cropObj = useMemo(() => CROPS.find((c) => c.id === selectedCrop) || CROPS[0], [selectedCrop]);
+  const cropObj = useMemo(() => {
+    if (selectedCrop === "custom") {
+      const days = Math.max(30, Number(customDurationDays) || 100);
+      return {
+        id: "custom",
+        name: customCropName.trim() || "Custom Crop",
+        region,
+        scale: days / 100,
+      };
+    }
+    return CROPS.find((c) => c.id === selectedCrop) || CROPS[0];
+  }, [selectedCrop, customCropName, customDurationDays, region]);
 
   const schedule = useMemo(() => {
     const today = new Date();
@@ -275,16 +288,39 @@ const AgriChrono = () => {
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-foreground">Crop Variety</label>
                 <select
+                  translate="no"
                   value={selectedCrop}
                   onChange={(e) => handleCropChange(e.target.value)}
-                  className="w-full h-10 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                  className="notranslate w-full h-10 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                 >
                   {CROPS.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>
                   ))}
+                  <option value="custom">Other (Enter manually)</option>
                 </select>
+                {selectedCrop === "custom" && (
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={customCropName}
+                      onChange={(e) => setCustomCropName(e.target.value)}
+                      placeholder="Crop name"
+                      className="col-span-2 h-9 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                    <input
+                      type="number"
+                      min="30"
+                      max="365"
+                      value={customDurationDays}
+                      onChange={(e) => setCustomDurationDays(e.target.value)}
+                      placeholder="Days"
+                      title="Expected cycle duration in days"
+                      className="h-9 bg-background border border-input rounded-lg px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -358,7 +394,7 @@ const AgriChrono = () => {
         <div className="lg:col-span-8 space-y-5">
           {!isActive ? (
             <Card className="border-dashed border-border">
-              <CardContent className="py-16 text-center space-y-2">
+              <CardContent className="py-10 text-center space-y-2">
                 <Clock className="w-10 h-10 mx-auto text-muted-foreground/50" />
                 <p className="text-base font-semibold text-foreground">Configure your sowing date</p>
                 <p className="text-xs text-muted-foreground">

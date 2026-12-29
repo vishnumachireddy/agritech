@@ -82,7 +82,7 @@ const Landing = () => {
             </nav>
 
             {/* Hero Section */}
-            <section className="relative z-0 pt-28 pb-16 sm:pt-32 sm:pb-20 md:pt-48 md:pb-32 px-4 sm:px-6 min-h-[90vh] flex items-center justify-center overflow-hidden">
+            <section className="relative z-0 pt-24 pb-12 sm:pt-28 sm:pb-16 md:pt-32 md:pb-20 px-4 sm:px-6 min-h-[75vh] flex items-center justify-center overflow-hidden">
                 {/* Background Image & Overlays */}
                 <div className="absolute inset-0 -z-20">
                     <img
@@ -151,9 +151,9 @@ const Landing = () => {
             </section>
 
             {/* Features Showcase */}
-            <section id="features" className="py-24 bg-card/50 relative border-t border-border/50">
+            <section id="features" className="py-14 sm:py-16 bg-card/50 relative border-t border-border/50">
                 <div className="container mx-auto px-6">
-                    <div className="text-center mb-16 max-w-3xl mx-auto">
+                    <div className="text-center mb-10 sm:mb-12 max-w-3xl mx-auto">
                         <h2 className="text-3xl md:text-5xl font-bold mb-6 font-['Space_Grotesk']">Powerful Tools at Your Fingertips</h2>
                         <p className="text-muted-foreground text-lg">Everything you need to manage your farm efficiently, predict supply and demand, and make data-driven decisions.</p>
                     </div>
@@ -200,7 +200,7 @@ const Landing = () => {
             </section>
 
             {/* Stats Section */}
-            <section id="how-it-works" className="py-16 sm:py-24 relative overflow-hidden bg-primary text-primary-foreground">
+            <section id="how-it-works" className="py-12 sm:py-14 relative overflow-hidden bg-primary text-primary-foreground">
                 <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'radial-gradient(circle at center, #ffffff 1px, transparent 1px)', backgroundSize: '24px 24px' }}></div>
                 <div className="container mx-auto px-4 sm:px-6 relative z-10">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-8 text-center border-y border-primary-foreground/20 py-8 sm:py-12">
@@ -227,7 +227,7 @@ const Landing = () => {
             </section>
 
             {/* CTA Section */}
-            <section id="getting-started" className="py-16 sm:py-24 md:py-32 relative">
+            <section id="getting-started" className="py-12 sm:py-16 relative">
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="w-full max-w-5xl h-full bg-primary/5 blur-[100px] rounded-full" />
                 </div>
@@ -236,7 +236,7 @@ const Landing = () => {
                         initial={{ opacity: 0, y: 20 }}
                         whileInView={{ opacity: 1, y: 0 }}
                         viewport={{ once: true }}
-                        className="max-w-4xl mx-auto bg-card rounded-2xl md:rounded-[3rem] p-6 sm:p-12 md:p-20 shadow-2xl border border-border relative overflow-hidden card-shadow-hover"
+                        className="max-w-4xl mx-auto bg-card rounded-2xl md:rounded-[2rem] p-6 sm:p-10 md:p-12 shadow-lg border border-border relative overflow-hidden card-shadow-hover"
                     >
                         <div className="absolute top-0 left-0 w-full h-2 agri-gradient" />
 

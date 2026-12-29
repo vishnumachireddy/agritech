@@ -223,7 +223,7 @@ export class ActionRegistry {
     return { providers: list };
   }
 
-  public async fetchVoiceCapabilities(): Promise<{ llm_available: boolean; whisper_available: boolean }> {
+  public async fetchVoiceCapabilities(): Promise<{ llm_available: boolean; whisper_available: boolean; tts_available: boolean }> {
     try {
       const controller = new AbortController();
       const tid = setTimeout(() => controller.abort(), 3500);
@@ -234,12 +234,13 @@ export class ActionRegistry {
         return {
           llm_available: Boolean(d?.llm_available),
           whisper_available: Boolean(d?.whisper_available),
+          tts_available: Boolean(d?.tts_available),
         };
       }
     } catch {
       // ignore
     }
-    return { llm_available: false, whisper_available: false };
+    return { llm_available: false, whisper_available: false, tts_available: false };
   }
 
   /**

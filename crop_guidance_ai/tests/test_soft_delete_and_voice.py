@@ -325,6 +325,13 @@ def test_voice_capabilities_live_summary_and_honest_ai_failures(client: TestClie
     assert cap.status_code == 200
     assert cap.json()["llm_available"] is False
     assert cap.json()["whisper_available"] is False
+    assert cap.json()["tts_available"] is True
+
+    # Neural Telugu TTS endpoint returns real audio/mpeg stream
+    tts = client.post("/api/voice/tts", json={"text": "ఈరోజు టమాటా ధర 55 రూపాయలు.", "language": "te"})
+    assert tts.status_code == 200
+    assert tts.headers.get("content-type", "").startswith("audio/mpeg")
+    assert len(tts.content) > 1000
 
     # Missing key -> honest 503 (never fabricated fallback)
     tr = client.post(

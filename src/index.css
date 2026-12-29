@@ -299,12 +299,22 @@
   }
 }
 
-/* Seamless Multilingual Styling */
+/* Seamless Multilingual Styling — also hides Google Translate's injected top-left rotating spinner */
 .goog-te-banner-frame.skiptranslate,
 .goog-te-banner-frame,
+.goog-te-spinner-pos,
+.goog-te-spinner,
+.goog-te-spinner-animation,
+.VIpgJd-ZVi9od-aZ2wEe-wOHMyf,
+.VIpgJd-ZVi9od-aZ2wEe-OiiCO,
+.VIpgJd-ZVi9od-ORHb-OEVmcd,
+.VIpgJd-ZVi9od-l4eHX-hSRGPd,
+.VIpgJd-yAWNEb-L7lbkb,
 #goog-gt-tt,
 .goog-te-balloon-frame {
   display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 body {
   top: 0px !important;

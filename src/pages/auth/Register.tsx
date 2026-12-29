@@ -6,7 +6,6 @@ import { AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { API_BASE } from "@/config";
@@ -17,6 +16,11 @@ const cropOptions = [
   "Onion", "Chilli", "Turmeric", "Banana", "Mango",
 ];
 
+const MANUAL_OPTION = "__manual__";
+
+const nativeSelectClass =
+  "notranslate flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2";
+
 const Register = () => {
   const navigate = useNavigate();
   const { login } = useAuth();
@@ -26,15 +30,16 @@ const Register = () => {
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
   const [region, setRegion] = useState("");
-  const [loading, setLoading] = useState(false);
   const [showOtpDialog, setShowOtpDialog] = useState(false);
   const [otpCode, setOtpCode] = useState("");
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
 
-  // Farmer-specific fields
+  // Farmer-specific fields (supporting manual entry for any custom crop)
   const [primaryCrop, setPrimaryCrop] = useState("");
+  const [primaryCropCustom, setPrimaryCropCustom] = useState("");
   const [secondaryCrop, setSecondaryCrop] = useState("");
+  const [secondaryCropCustom, setSecondaryCropCustom] = useState("");
   const [landArea, setLandArea] = useState("");
   const [totalYield, setTotalYield] = useState("");
   const [monthlyProduction, setMonthlyProduction] = useState("");
@@ -48,6 +53,15 @@ const Register = () => {
   const [longitude, setLongitude] = useState<number | null>(null);
   const [locationStatus, setLocationStatus] = useState<string>("");
 
+  const resolvedPrimaryCrop =
+    primaryCrop === MANUAL_OPTION ? primaryCropCustom.trim() : primaryCrop.trim();
+  const resolvedSecondaryCrop =
+    secondaryCrop === MANUAL_OPTION
+      ? secondaryCropCustom.trim()
+      : secondaryCrop === "none"
+      ? ""
+      : secondaryCrop.trim();
+
   // Auto-detect location on mount for farmers
   useEffect(() => {
     if (role === "farmer" && navigator.geolocation) {
@@ -56,7 +70,7 @@ const Register = () => {
         (pos) => {
           setLatitude(pos.coords.latitude);
           setLongitude(pos.coords.longitude);
-          setLocationStatus(`📍 Location detected (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`);
+          setLocationStatus(`Location detected (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`);
         },
         () => {
           setLocationStatus("Location access denied — region will be saved manually.");
@@ -82,8 +96,11 @@ const Register = () => {
       toast.error("Phone and Region are required");
       return;
     }
-    if (role === "farmer" && (!primaryCrop || !landArea || !totalYield || !monthlyProduction || !expectedPrice)) {
-      toast.error("Please fill all farming details");
+    if (
+      role === "farmer" &&
+      (!resolvedPrimaryCrop || !landArea || !totalYield || !monthlyProduction || !expectedPrice)
+    ) {
+      toast.error("Please fill all farming details (including crop name)");
       return;
     }
 
@@ -128,8 +145,8 @@ const Register = () => {
       };
 
       if (role === "farmer") {
-        payload.primary_crop = primaryCrop;
-        payload.secondary_crop = secondaryCrop === "none" ? "" : secondaryCrop;
+        payload.primary_crop = resolvedPrimaryCrop;
+        payload.secondary_crop = resolvedSecondaryCrop;
         payload.land_area = parseFloat(landArea) || 0;
         payload.total_yield = parseFloat(totalYield) || 0;
         payload.monthly_production = parseFloat(monthlyProduction) || 0;
@@ -170,9 +187,9 @@ const Register = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-3 sm:p-4 my-2 sm:my-6">
+    <div className="min-h-screen flex items-center justify-center bg-background px-3 py-6 sm:px-4 sm:py-8">
       <Card className="w-full max-w-lg shadow-md border-border">
-        <CardHeader className="text-center px-4 sm:px-6">
+        <CardHeader className="text-center px-4 sm:px-6 pb-4">
           <div className="mx-auto w-12 h-12 rounded-full agri-gradient flex items-center justify-center mb-2">
             <span className="text-lg font-bold text-primary-foreground">A</span>
           </div>
@@ -181,18 +198,19 @@ const Register = () => {
         </CardHeader>
         <CardContent className="px-4 sm:px-6">
           <form onSubmit={handleInitiateRegister} className="space-y-4">
-            {/* Role Selection */}
+            {/* Role Selection — native translate="no" select prevents Google Translate text concatenation */}
             <div className="space-y-2">
-              <Label>Role</Label>
-              <Select value={role} onValueChange={setRole}>
-                <SelectTrigger className="h-10 text-sm">
-                  <SelectValue placeholder="Select role" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="farmer">🌾 Farmer</SelectItem>
-                  <SelectItem value="consumer">🛒 Consumer</SelectItem>
-                </SelectContent>
-              </Select>
+              <Label htmlFor="role">Role</Label>
+              <select
+                id="role"
+                translate="no"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                className={nativeSelectClass}
+              >
+                <option value="farmer">Farmer</option>
+                <option value="consumer">Consumer</option>
+              </select>
             </div>
 
             {/* Common Fields */}
@@ -206,7 +224,7 @@ const Register = () => {
             </div>
             <div className="space-y-2">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required className="h-10 text-sm" />
+              <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimum 6 characters" required className="h-10 text-sm" />
             </div>
             <div className="space-y-2">
               <Label htmlFor="phone">Phone Number</Label>
@@ -222,86 +240,120 @@ const Register = () => {
               <div className="space-y-4 border-t border-border pt-4">
                 <h3 className="text-sm font-semibold text-foreground">Farming Details</h3>
 
-                {/* Location status */}
                 {locationStatus && (
                   <p className="text-xs text-muted-foreground">{locationStatus}</p>
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-2">
-                    <Label>Primary Crop</Label>
-                    <Select value={primaryCrop} onValueChange={setPrimaryCrop}>
-                      <SelectTrigger className="h-10 text-sm">
-                        <SelectValue placeholder="Select crop" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {cropOptions.map((c) => (
-                          <SelectItem key={c} value={c}>{c}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <Label htmlFor="primaryCrop">Primary Crop</Label>
+                    <select
+                      id="primaryCrop"
+                      translate="no"
+                      value={primaryCrop}
+                      onChange={(e) => setPrimaryCrop(e.target.value)}
+                      required
+                      className={nativeSelectClass}
+                    >
+                      <option value="">Select crop...</option>
+                      {cropOptions.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                      <option value={MANUAL_OPTION}>Other (Enter manually)</option>
+                    </select>
+                    {primaryCrop === MANUAL_OPTION && (
+                      <Input
+                        id="primaryCropCustom"
+                        value={primaryCropCustom}
+                        onChange={(e) => setPrimaryCropCustom(e.target.value)}
+                        placeholder="Type crop name (e.g. Black Gram, Papaya)"
+                        required
+                        className="h-10 text-sm"
+                      />
+                    )}
                   </div>
                   <div className="space-y-2">
-                    <Label>Secondary Crop (optional)</Label>
-                    <Select value={secondaryCrop} onValueChange={setSecondaryCrop}>
-                      <SelectTrigger className="h-10 text-sm">
-                        <SelectValue placeholder="Select crop" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">None</SelectItem>
-                        {cropOptions.map((c) => (
-                          <SelectItem key={c} value={c}>{c}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <Label htmlFor="secondaryCrop">Secondary Crop (optional)</Label>
+                    <select
+                      id="secondaryCrop"
+                      translate="no"
+                      value={secondaryCrop}
+                      onChange={(e) => setSecondaryCrop(e.target.value)}
+                      className={nativeSelectClass}
+                    >
+                      <option value="">Select crop...</option>
+                      <option value="none">None</option>
+                      {cropOptions.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                      <option value={MANUAL_OPTION}>Other (Enter manually)</option>
+                    </select>
+                    {secondaryCrop === MANUAL_OPTION && (
+                      <Input
+                        id="secondaryCropCustom"
+                        value={secondaryCropCustom}
+                        onChange={(e) => setSecondaryCropCustom(e.target.value)}
+                        placeholder="Type secondary crop name"
+                        className="h-10 text-sm"
+                      />
+                    )}
                   </div>
                   <div className="space-y-2">
-                    <Label>Total Land Area (acres)</Label>
-                    <Input type="number" step="0.1" value={landArea} onChange={(e) => setLandArea(e.target.value)} placeholder="e.g. 5" required className="h-10 text-sm" />
+                    <Label htmlFor="landArea">Total Land Area (acres)</Label>
+                    <Input id="landArea" type="number" step="0.1" value={landArea} onChange={(e) => setLandArea(e.target.value)} placeholder="e.g. 5" required className="h-10 text-sm" />
                   </div>
                   <div className="space-y-2">
-                    <Label>Total Yield (kg)</Label>
-                    <Input type="number" step="1" value={totalYield} onChange={(e) => setTotalYield(e.target.value)} placeholder="e.g. 2000" required className="h-10 text-sm" />
+                    <Label htmlFor="totalYield">Total Yield (kg)</Label>
+                    <Input id="totalYield" type="number" step="1" value={totalYield} onChange={(e) => setTotalYield(e.target.value)} placeholder="e.g. 2000" required className="h-10 text-sm" />
                   </div>
                   <div className="space-y-2">
-                    <Label>Monthly Production (kg)</Label>
-                    <Input type="number" step="1" value={monthlyProduction} onChange={(e) => setMonthlyProduction(e.target.value)} placeholder="e.g. 500" required className="h-10 text-sm" />
+                    <Label htmlFor="monthlyProduction">Monthly Production (kg)</Label>
+                    <Input id="monthlyProduction" type="number" step="1" value={monthlyProduction} onChange={(e) => setMonthlyProduction(e.target.value)} placeholder="e.g. 500" required className="h-10 text-sm" />
                   </div>
                   <div className="space-y-2">
-                    <Label>Expected Price (₹/kg)</Label>
-                    <Input type="number" step="0.5" value={expectedPrice} onChange={(e) => setExpectedPrice(e.target.value)} placeholder="e.g. 25" required className="h-10 text-sm" />
+                    <Label htmlFor="expectedPrice">Expected Price (₹/kg)</Label>
+                    <Input id="expectedPrice" type="number" step="0.5" value={expectedPrice} onChange={(e) => setExpectedPrice(e.target.value)} placeholder="e.g. 25" required className="h-10 text-sm" />
                   </div>
                   <div className="space-y-2">
-                    <Label>Water Availability</Label>
-                    <Select value={waterAvailability} onValueChange={setWaterAvailability}>
-                      <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Low">Low</SelectItem>
-                        <SelectItem value="Medium">Medium</SelectItem>
-                        <SelectItem value="High">High</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <Label htmlFor="waterAvailability">Water Availability</Label>
+                    <select
+                      id="waterAvailability"
+                      translate="no"
+                      value={waterAvailability}
+                      onChange={(e) => setWaterAvailability(e.target.value)}
+                      className={nativeSelectClass}
+                    >
+                      <option value="Low">Low</option>
+                      <option value="Medium">Medium</option>
+                      <option value="High">High</option>
+                    </select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Farming Type</Label>
-                    <Select value={farmingType} onValueChange={setFarmingType}>
-                      <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Organic">Organic</SelectItem>
-                        <SelectItem value="Mixed">Mixed</SelectItem>
-                        <SelectItem value="Chemical">Chemical</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <Label htmlFor="farmingType">Farming Type</Label>
+                    <select
+                      id="farmingType"
+                      translate="no"
+                      value={farmingType}
+                      onChange={(e) => setFarmingType(e.target.value)}
+                      className={nativeSelectClass}
+                    >
+                      <option value="Organic">Organic</option>
+                      <option value="Mixed">Mixed</option>
+                      <option value="Chemical">Chemical</option>
+                    </select>
                   </div>
                   <div className="space-y-2 col-span-1 sm:col-span-2">
-                    <Label>Harvest Cycle</Label>
-                    <Select value={harvestCycle} onValueChange={setHarvestCycle}>
-                      <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Monthly">Monthly</SelectItem>
-                        <SelectItem value="Seasonal">Seasonal</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <Label htmlFor="harvestCycle">Harvest Cycle</Label>
+                    <select
+                      id="harvestCycle"
+                      translate="no"
+                      value={harvestCycle}
+                      onChange={(e) => setHarvestCycle(e.target.value)}
+                      className={nativeSelectClass}
+                    >
+                      <option value="Monthly">Monthly</option>
+                      <option value="Seasonal">Seasonal</option>
+                    </select>
                   </div>
                 </div>
               </div>
@@ -330,7 +382,7 @@ const Register = () => {
         <DialogContent className="w-[95vw] sm:max-w-md max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold flex items-center gap-2 text-foreground">
-              <span>🌾</span> Verify Email Address
+              Verify Email Address
             </DialogTitle>
             <DialogDescription>
               We've dispatched a 6-digit verification code to <strong className="text-primary">{email}</strong>. Please check your inbox or spam folder.
