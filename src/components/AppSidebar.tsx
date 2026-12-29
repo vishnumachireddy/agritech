@@ -48,7 +48,7 @@ const AppSidebar = ({ isMobile = false, onClose }: AppSidebarProps) => {
 
   const content = (
     <>
-      <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
+      <div translate="no" className="notranslate flex-1 overflow-y-auto space-y-0.5 pr-1">
         {navItems.map((item) => {
           const isActive = location.pathname === item.to;
           return (
@@ -69,7 +69,7 @@ const AppSidebar = ({ isMobile = false, onClose }: AppSidebarProps) => {
           );
         })}
       </div>
-      <div className="pt-3 border-t border-border mt-2">
+      <div translate="no" className="notranslate pt-3 border-t border-border mt-2">
         <Button
           variant="ghost"
           onClick={handleLogout}

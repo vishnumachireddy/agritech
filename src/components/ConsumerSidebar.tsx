@@ -45,7 +45,7 @@ const ConsumerSidebar = ({ isMobile = false, onClose }: ConsumerSidebarProps) =>
 
   const content = (
     <>
-      <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
+      <div translate="no" className="notranslate flex-1 overflow-y-auto space-y-0.5 pr-1">
         {navItems.map((item) => {
           const isActive = location.pathname === item.to;
           return (
@@ -66,7 +66,7 @@ const ConsumerSidebar = ({ isMobile = false, onClose }: ConsumerSidebarProps) =>
           );
         })}
       </div>
-      <div className="pt-3 border-t border-border mt-2">
+      <div translate="no" className="notranslate pt-3 border-t border-border mt-2">
         <Button
           variant="ghost"
           onClick={handleLogout}
