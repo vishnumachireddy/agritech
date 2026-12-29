@@ -119,8 +119,15 @@ const DroneBookingHistory = () => {
   const fetchBookings = async () => {
     setApiError(null);
     try {
-      const farmerId = user?.id || "farmer-demo-1";
-      const res = await fetch(`${API_BASE}/drone-bookings?farmer_id=${farmerId}`);
+      const farmerId = user?.id;
+      if (!farmerId) {
+        setBookings([]);
+        return;
+      }
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const res = await fetch(`${API_BASE}/drone-bookings?farmer_id=${encodeURIComponent(farmerId)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }

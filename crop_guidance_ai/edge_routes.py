@@ -1,6 +1,6 @@
 import httpx
 import asyncio
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Header, UploadFile, File, Form
 from pydantic import BaseModel
 import os
 from groq import Groq
@@ -9,8 +9,10 @@ import datetime
 import json
 import re
 import uuid
+import io
 from email_service import send_weather_alert_email
 from cache_service import cache_service
+from soft_delete import not_deleted_mongo_filter, is_active_record
 
 weather_router = APIRouter()
 
@@ -557,7 +559,7 @@ async def automated_defense_scan(req: AutomatedDefenseScanRequest):
     """
     recipient_email = req.email or os.getenv("DEFAULT_ALERT_EMAIL", "239x1a3253@gprec.ac.in")
 
-    weather_payload = await get_weather(WeatherRequest(city=req.location_name, lat=req.lat, lon=req.lon))
+    weather_payload = await get_weather(WeatherRequest(region=req.location_name, lat=req.lat, lon=req.lon))
     current = weather_payload.get("current", {})
     temp = current.get("temperature", 30.0)
     wind = current.get("wind_speed", 12.0)
@@ -668,7 +670,7 @@ async def execute_proactive_weather_monitoring(force_check: bool = False) -> dic
 
         try:
             # Query weather for this farmer's specific location
-            weather_payload = await get_weather(WeatherRequest(city=location_name, lat=lat, lon=lon))
+            weather_payload = await get_weather(WeatherRequest(region=location_name, lat=lat, lon=lon))
             current = weather_payload.get("current", {})
             temp = float(current.get("temperature", 30.0))
             wind = float(current.get("wind_speed", 10.0))
@@ -687,7 +689,7 @@ async def execute_proactive_weather_monitoring(force_check: bool = False) -> dic
                 cond_text = str(day.get("condition", "")).lower()
                 if "thunder" in cond_text or day.get("weather_code") in (95, 96, 99):
                     has_forecast_thunder = True
-                f_temp = float(day.get("temperature", 30.0))
+                f_temp = float(day.get("temp_max", day.get("temperature", 30.0)))
                 if f_temp > max_forecast_temp:
                     max_forecast_temp = f_temp
 
@@ -883,14 +885,23 @@ async def trigger_proactive_monitoring(req: Optional[ProactiveMonitoringTriggerR
 
 class FertilizerChatRequest(BaseModel):
     message: str
+    language: Optional[str] = None
 
 @weather_router.post("/api/fertilizer-chat")
 async def fertilizer_chat(req: FertilizerChatRequest):
     groq_api = os.getenv("GROQ_API_KEY")
     if not groq_api:
-        raise HTTPException(status_code=500, detail="GROQ_API_KEY not configured")
+        raise HTTPException(status_code=503, detail="AI fertilizer advisor unavailable (GROQ_API_KEY not configured).")
     client = Groq(api_key=groq_api)
-    
+
+    has_telugu = bool(re.search(r"[\u0C00-\u0C7F]", req.message or ""))
+    reply_lang = "te" if (req.language == "te" or has_telugu) else "en"
+    lang_note = (
+        "Reply naturally in clear Telugu Unicode (keep product names, chemical names, NPK ratios, and dosages exact)."
+        if reply_lang == "te"
+        else "Reply naturally in clear English under 150 words."
+    )
+
     candidate_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     async with GROQ_SEMAPHORE:
         for model_name in candidate_models:
@@ -898,7 +909,7 @@ async def fertilizer_chat(req: FertilizerChatRequest):
                 def do_chat():
                     return client.chat.completions.create(
                         messages=[
-                            {"role": "system", "content": "You are an expert agricultural advisor specializing in fertilizers, soil health, and crop nutrition for Indian farmers. Keep responses clear, helpful, and under 150 words."},
+                            {"role": "system", "content": f"You are an expert agricultural advisor specializing in fertilizers, soil health, and crop nutrition for Indian farmers. {lang_note}"},
                             {"role": "user", "content": req.message}
                         ],
                         model=model_name,
@@ -907,11 +918,14 @@ async def fertilizer_chat(req: FertilizerChatRequest):
                 resp = await asyncio.to_thread(do_chat)
                 answer = resp.choices[0].message.content or ""
                 if answer.strip():
-                    return {"reply": answer}
+                    return {"reply": answer.strip(), "language": reply_lang, "model": model_name}
             except Exception as e:
                 print(f"Fertilizer chat exception with {model_name}: {e}")
-            
-    return {"reply": "For balanced crop nutrition, apply NPK in a 4:2:1 ratio. Combine Urea with bio-fertilizers like Azospirillum and organic farmyard manure for best soil health."}
+
+    raise HTTPException(
+        status_code=503,
+        detail="Could not retrieve live fertilizer advisory from the AI service. Please try again later."
+    )
 
 
 class VoiceAssistRequest(BaseModel):
@@ -922,12 +936,321 @@ class VoiceAssistRequest(BaseModel):
     current_path: Optional[str] = ""
     conversation_history: Optional[list] = None
     screen_image_base64: Optional[str] = None
+    include_server_snapshot: Optional[bool] = True
+
+
+class VoiceTranscribeRequest(BaseModel):
+    audio_base64: str
+    mime_type: Optional[str] = "audio/webm"
+    language: Optional[str] = "auto"  # "auto" | "te" | "en"
 
 
 _UNSAFE_ACTION_RE = re.compile(
     r"\b(cancel\s+request|cancel\s+booking|cancel\s+order|delete|remove|reject|confirm\s*&\s*submit|submit\s+booking|place\s+order|logout|log\s*out|sign\s*out|pay\s+now|mark\s+spraying\s+completed)\b",
     re.IGNORECASE,
 )
+
+
+def _detect_telugu_script(text: str) -> bool:
+    return bool(re.search(r"[\u0C00-\u0C7F]", text or ""))
+
+
+async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
+    """
+    Build a compact, non-deleted, strictly owner-scoped live backend snapshot so the voice
+    assistant always sees fresh cross-module database records without leaking other users' data.
+    """
+    from database import (
+        db,
+        is_mongo_online,
+        crops_collection,
+        orders_collection,
+        drone_bookings_collection,
+        bulk_orders_collection,
+        market_prices_collection,
+        government_schemes_collection,
+        spray_providers_collection,
+    )
+    from api_routes import IN_MEMORY_TABLES
+    import spray_routes
+
+    uid = (auth_user or {}).get("sub")
+    role = (auth_user or {}).get("role")
+
+    snapshot: dict = {
+        "authenticated": bool(uid),
+        "role": role,
+        "crops": [],
+        "market_prices": [],
+        "spray_providers": [],
+        "government_schemes": [],
+        "orders": [],
+        "drone_bookings": [],
+        "bulk_orders": [],
+        "data_sources": [],
+    }
+
+    async def safe_fetch(col_name: str, col, query: dict, limit: int = 30, sort_field: Optional[str] = None):
+        mongo_ok = False
+        items = []
+        if is_mongo_online:
+            try:
+                cur = col.find(not_deleted_mongo_filter(query), {"_id": 0, "password": 0})
+                if sort_field:
+                    cur = cur.sort(sort_field, -1)
+                items = await cur.limit(limit).to_list(length=limit)
+                mongo_ok = True
+            except Exception:
+                mongo_ok = False
+        if not mongo_ok:
+            mem_source = (
+                spray_routes.IN_MEMORY_BOOKINGS
+                if col_name == "drone_bookings"
+                else (spray_routes.DEFAULT_PROVIDERS if col_name == "spray_providers" else IN_MEMORY_TABLES.get(col_name, []))
+            )
+            items = [r for r in mem_source if is_active_record(r)]
+            if query:
+                def matches(rec):
+                    for k, v in query.items():
+                        if k == "$or" and isinstance(v, list):
+                            if not any(all(str(rec.get(sk)) == str(sv) for sk, sv in clause.items()) for clause in v):
+                                return False
+                        elif str(rec.get(k)) != str(v):
+                            return False
+                    return True
+                items = [r for r in items if matches(r)]
+            items = items[:limit]
+        return items
+
+    crops = await safe_fetch("crops", crops_collection, {}, limit=40)
+    snapshot["crops"] = [
+        {
+            "id": c.get("id"),
+            "name": c.get("name") or c.get("crop_name"),
+            "crop_type": c.get("crop_type"),
+            "price": c.get("price") or c.get("expected_price"),
+            "unit": c.get("unit", "kg"),
+            "quantity": c.get("available_quantity", c.get("quantity")),
+            "location": c.get("location") or c.get("region"),
+            "status": c.get("production_status") or c.get("status"),
+            "harvest_date": c.get("expected_harvest_date") or c.get("harvest_date"),
+        }
+        for c in crops
+    ]
+    if snapshot["crops"]:
+        snapshot["data_sources"].append("crops")
+
+    market_prices = await safe_fetch("market_prices", market_prices_collection, {}, limit=40, sort_field="date")
+    snapshot["market_prices"] = [
+        {
+            "crop_name": m.get("crop_name") or m.get("name"),
+            "price": m.get("price") or m.get("modal_price"),
+            "msp": m.get("msp"),
+            "unit": m.get("unit", "kg"),
+            "market": m.get("market") or m.get("district"),
+            "state": m.get("state"),
+            "date": m.get("date"),
+        }
+        for m in market_prices
+    ]
+    if snapshot["market_prices"]:
+        snapshot["data_sources"].append("market_prices")
+
+    providers = await safe_fetch("spray_providers", spray_providers_collection, {"is_available": True}, limit=20)
+    snapshot["spray_providers"] = [
+        {
+            "id": p.get("id"),
+            "provider_name": p.get("provider_name"),
+            "service_type": p.get("service_type"),
+            "rate_per_acre": p.get("rate_per_acre"),
+            "service_region": p.get("service_region"),
+            "rating": p.get("rating"),
+        }
+        for p in providers
+    ]
+    if snapshot["spray_providers"]:
+        snapshot["data_sources"].append("spray_providers")
+
+    schemes = await safe_fetch("government_schemes", government_schemes_collection, {}, limit=20)
+    snapshot["government_schemes"] = [
+        {"id": s.get("id"), "title": s.get("title"), "category": s.get("category")}
+        for s in schemes
+    ]
+    if snapshot["government_schemes"]:
+        snapshot["data_sources"].append("government_schemes")
+
+    # Strictly owner-scoped private records — NEVER expose another user's records!
+    if uid:
+        if role == "farmer":
+            ord_q = {"farmer_id": uid}
+            bk_q = {"farmer_id": uid}
+        elif role == "consumer":
+            ord_q = {"$or": [{"consumer_id": uid}, {"customer_id": uid}]}
+            bk_q = {}  # service operator view if consumer acts as provider
+        else:
+            ord_q = {"$or": [{"farmer_id": uid}, {"consumer_id": uid}, {"customer_id": uid}]}
+            bk_q = {"farmer_id": uid}
+
+        orders = await safe_fetch("orders", orders_collection, ord_q, limit=30, sort_field="created_at")
+        snapshot["orders"] = [
+            {
+                "id": o.get("id"),
+                "crop_name": o.get("crop_name"),
+                "quantity": o.get("quantity"),
+                "total_price": o.get("total_price"),
+                "status": o.get("status"),
+                "delivery_address": o.get("delivery_address"),
+                "rejection_reason": o.get("rejection_reason"),
+                "created_at": o.get("created_at"),
+            }
+            for o in orders
+        ]
+        if snapshot["orders"]:
+            snapshot["data_sources"].append("orders")
+
+        if role != "consumer":
+            bookings = await safe_fetch("drone_bookings", drone_bookings_collection, bk_q, limit=30, sort_field="created_at")
+            snapshot["drone_bookings"] = [
+                {
+                    "booking_id": b.get("booking_id") or b.get("id"),
+                    "crop": b.get("crop"),
+                    "spray_type": b.get("spray_type"),
+                    "field_area": b.get("field_area"),
+                    "booking_date": b.get("booking_date"),
+                    "preferred_time": b.get("preferred_time"),
+                    "provider_name": b.get("provider_name"),
+                    "estimated_cost": b.get("estimated_cost"),
+                    "status": b.get("status"),
+                    "rejection_reason": b.get("rejection_reason"),
+                    "cancellation_reason": b.get("cancellation_reason"),
+                }
+                for b in bookings
+            ]
+            if snapshot["drone_bookings"]:
+                snapshot["data_sources"].append("drone_bookings")
+
+        bulk = await safe_fetch("bulk_orders", bulk_orders_collection, {}, limit=25, sort_field="created_at")
+        snapshot["bulk_orders"] = [
+            {
+                "id": b.get("id"),
+                "crop_name": b.get("crop_name"),
+                "quantity_required": b.get("quantity_required"),
+                "fulfilled_quantity": b.get("fulfilled_quantity"),
+                "remaining_quantity": b.get("remaining_quantity"),
+                "progress_pct": b.get("progress_pct"),
+                "unit": b.get("unit", "kg"),
+                "region": b.get("region"),
+                "status": b.get("status"),
+            }
+            for b in bulk
+            if b.get("farmer_id") == uid or b.get("customer_id") == uid or b.get("consumer_id") == uid or b.get("status") == "open"
+        ]
+        if snapshot["bulk_orders"]:
+            snapshot["data_sources"].append("bulk_orders")
+
+    return snapshot
+
+
+@weather_router.get("/api/voice/capabilities")
+async def voice_capabilities():
+    groq_ok = bool(os.getenv("GROQ_API_KEY"))
+    return {
+        "llm_available": groq_ok,
+        "whisper_available": groq_ok,
+        "supported_languages": ["en", "te", "mixed"],
+    }
+
+
+@weather_router.get("/api/voice/live-summary")
+async def voice_live_summary(authorization: Optional[str] = Header(None)):
+    """Single compact owner-scoped live summary endpoint for cross-module voice awareness."""
+    from api_routes import extract_token_user
+    auth_user = extract_token_user(authorization)
+    return await _build_owner_scoped_live_snapshot(auth_user)
+
+
+@weather_router.post("/api/voice/transcribe")
+async def voice_transcribe(req: VoiceTranscribeRequest):
+    """
+    Accurate Telugu / English / Code-Switched Speech-to-Text via Groq Whisper.
+    Accepts base64-encoded audio (e.g., audio/webm, audio/mp4, audio/wav) and auto-detects language.
+    """
+    import base64
+
+    groq_api = os.getenv("GROQ_API_KEY")
+    if not groq_api:
+        raise HTTPException(
+            status_code=503,
+            detail="Server speech transcription is not configured (missing GROQ_API_KEY). Use browser speech recognition.",
+        )
+
+    raw_b64 = (req.audio_base64 or "").strip()
+    if "," in raw_b64:
+        raw_b64 = raw_b64.split(",", 1)[1]
+    if not raw_b64:
+        raise HTTPException(status_code=400, detail="Audio payload is empty.")
+
+    try:
+        audio_bytes = base64.b64decode(raw_b64)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 audio payload.")
+
+    if len(audio_bytes) < 256:
+        raise HTTPException(status_code=400, detail="Recorded audio clip is too short.")
+
+    mime = (req.mime_type or "audio/webm").lower()
+    ext = "webm"
+    if "mp4" in mime or "m4a" in mime:
+        ext = "m4a"
+    elif "wav" in mime:
+        ext = "wav"
+    elif "ogg" in mime:
+        ext = "ogg"
+    elif "mpeg" in mime or "mp3" in mime:
+        ext = "mp3"
+
+    client = Groq(api_key=groq_api)
+    lang_hint = req.language if req.language in ("te", "en") else None
+    domain_prompt = (
+        "AgriTech farming assistant. Common terms: tomato, టమాటా, rice, వరి, cotton, పత్తి, chili, మిర్చి, "
+        "drone booking, డ్రోన్ బుకింగ్, status, స్టేటస్, price, ధర, MSP, weather, వాతావరణం, disease, వ్యాధి, yield, దిగుబడి."
+    )
+
+    async with GROQ_SEMAPHORE:
+        for model_name in ("whisper-large-v3-turbo", "whisper-large-v3"):
+            try:
+                def do_transcribe():
+                    bio = io.BytesIO(audio_bytes)
+                    bio.name = f"voice_input.{ext}"
+                    kwargs = {
+                        "file": (bio.name, bio.read()),
+                        "model": model_name,
+                        "prompt": domain_prompt,
+                        "response_format": "verbose_json",
+                        "temperature": 0.0,
+                    }
+                    if lang_hint:
+                        kwargs["language"] = lang_hint
+                    return client.audio.transcriptions.create(**kwargs)
+
+                resp = await asyncio.to_thread(do_transcribe)
+                text = (getattr(resp, "text", None) or (resp.get("text") if isinstance(resp, dict) else "") or "").strip()
+                det_lang = (getattr(resp, "language", None) or (resp.get("language") if isinstance(resp, dict) else "") or "").lower()
+                if text:
+                    is_te = _detect_telugu_script(text) or det_lang.startswith("te") or det_lang == "telugu"
+                    return {
+                        "transcript": text,
+                        "language": "te" if is_te else "en",
+                        "raw_language": det_lang or (lang_hint or "unknown"),
+                        "provider": f"groq-{model_name}",
+                    }
+            except Exception as exc:
+                print(f"Groq Whisper exception with {model_name}: {exc}")
+
+    raise HTTPException(
+        status_code=503,
+        detail="Could not transcribe audio right now. Please try speaking again or type your question.",
+    )
 
 
 def _parse_voice_agent_json(raw_text: str) -> dict:
@@ -961,53 +1284,71 @@ def _parse_voice_agent_json(raw_text: str) -> dict:
 
 
 @weather_router.post("/api/voice/assist")
-async def voice_assist(req: VoiceAssistRequest):
+async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = Header(None)):
     """
-    Dynamic screen-reading & UI-acting voice assistant endpoint (Telugu / English / Tenglish).
-    Returns grounded live answers AND optional executable UI actions referencing real DOM controls.
-    Supports optional user-shared screen frame via vision model with clean text fallback.
+    Dynamic bilingual (Telugu / English / Tenglish) screen-reading & UI-operating voice assistant endpoint.
+    Combines exact LIVE SCREEN CONTEXT with strictly owner-scoped non-deleted backend records.
+    Never invents missing data or translates IDs/prices/crop names inaccurately.
     """
     groq_api = os.getenv("GROQ_API_KEY")
     if not groq_api:
         raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured on the backend.")
 
-    lang = "te" if req.language == "te" else "en"
+    from api_routes import extract_token_user
+    auth_user = extract_token_user(authorization)
+
+    lang = "te" if (req.language == "te" or _detect_telugu_script(req.question)) else "en"
     lang_instruction = (
-        "Respond naturally in clear spoken Telugu (not literal word-for-word translation). "
-        "Keep English product/status names only where natural."
+        "Respond naturally in warm, conversational Telugu Unicode (తెలుగు), like a helpful Telugu agricultural officer. "
+        "Do NOT translate literally word-for-word from English. "
+        "Preserve technical values, booking/order IDs, crop names (when specific varieties), exact ₹ prices, dates, and units accurately without distortion."
         if lang == "te"
-        else "Respond naturally in concise spoken English (cite EVERY exact number, ID, crop, price, status, or reason relevant to the question)."
+        else "Respond naturally in concise, warm spoken English (like a knowledgeable agricultural assistant). "
+             "Cite exact numbers, IDs, crop names, prices, statuses, and reasons directly from the live data."
     )
 
     system_prompt = (
-        "You are AgroSmart AI's LIVE screen-reading & UI-operating voice agent inside a live farming web app.\n"
+        "You are AgroSmart AI's LIVE screen-aware bilingual voice assistant inside an active farming web application.\n"
         f"{lang_instruction}\n"
-        "You can BOTH answer questions from LIVE SCREEN CONTEXT AND execute UI actions on INTERACTIVE CONTROLS.\n"
-        "STRICT RULES:\n"
-        "1. NEVER invent, guess, or alter numbers, bookings, crops, prices, IDs, weather values, or rejection reasons.\n"
-        "2. ALWAYS prioritize the CURRENT ROUTE's live data! For example, on /farmer/spray-booking/history, "
-        "'how many pending' or 'how many pending errors' refers to PENDING SPRAY BOOKINGS on screen, NOT marketplace orders!\n"
-        "3. If the user asks to click a button/filter/tab, open a dropdown/options bar, select an option, search/type, or scroll, "
-        "include the exact matching control ref (like 'e5') in `actions`.\n"
-        "4. For destructive/financial/submission buttons (Cancel request, Reject, Submit, Delete, Logout, Place Order), "
-        "set `requires_confirmation`: true.\n"
-        "5. Output ONLY valid JSON: "
+        "You can BOTH answer questions from LIVE SCREEN CONTEXT + LIVE USER DATABASE SNAPSHOT AND trigger UI actions on INTERACTIVE CONTROLS.\n"
+        "STRICT GROUNDING RULES:\n"
+        "1. NEVER invent, guess, extrapolate, or alter any crop name, disease diagnosis, price, MSP, yield prediction, booking ID, booking status, order destination, weather reading, or rejection reason.\n"
+        "2. ALWAYS prioritize what is ACTUALLY displayed on the CURRENT ROUTE (LIVE SCREEN CONTEXT). Only use LIVE USER DATABASE SNAPSHOT for cross-module details not shown on the active screen.\n"
+        "3. If the requested information is NOT present in either context, explicitly say in the user's language that this information could not be retrieved or is not currently displayed on screen.\n"
+        "4. On spray-booking pages, 'pending' or 'rejected' means spray bookings, NOT marketplace orders.\n"
+        "5. If the user explicitly asks to click a button/tab/filter, open a dropdown, select an option, type/search, or scroll, include the matching control ref (like 'e5') in `actions`. Do NOT trigger navigation when the user is only asking a status/price question!\n"
+        "6. For destructive/financial/submission buttons (Cancel request, Reject, Submit, Delete, Logout, Place Order), set `requires_confirmation`: true.\n"
+        "7. Avoid repeating greetings or canned disclaimers.\n"
+        "8. Output ONLY valid JSON: "
         '{"reply":"...","actions":[{"type":"click|open_dropdown|select_option|type_input|clear_input|scroll|navigate","target":"e5","label":"Pending","value":"","requires_confirmation":false}]}'
     )
 
     messages = [{"role": "system", "content": system_prompt}]
     if isinstance(req.conversation_history, list):
-        for turn in req.conversation_history[-6:]:
+        for turn in req.conversation_history[-8:]:
             if isinstance(turn, dict) and turn.get("role") in ("user", "assistant") and turn.get("text"):
-                messages.append({"role": turn["role"], "content": str(turn["text"])[:400]})
+                messages.append({"role": turn["role"], "content": str(turn["text"])[:500]})
 
-    context_block = (req.screen_context or "").strip()[:4500]
-    controls_block = (req.interactive_elements or "").strip()[:3000]
+    context_block = (req.screen_context or "").strip()[:9000]
+    controls_block = (req.interactive_elements or "").strip()[:4000]
+
+    server_snapshot = None
+    data_sources = []
+    if req.include_server_snapshot:
+        try:
+            server_snapshot = await _build_owner_scoped_live_snapshot(auth_user)
+            data_sources = server_snapshot.get("data_sources", [])
+        except Exception as exc:
+            print(f"Live snapshot enrichment warning: {exc}")
+
+    snapshot_block = json.dumps(server_snapshot, ensure_ascii=False, default=str)[:5500] if server_snapshot else "(Not fetched)"
     text_prompt = (
         f"CURRENT ROUTE: {req.current_path or 'unknown'}\n"
-        f"LIVE SCREEN CONTEXT:\n{context_block or '(No live context captured)'}\n\n"
+        f"AUTHENTICATED USER: {'yes (role=' + str(auth_user.get('role')) + ')' if auth_user else 'no (do not expose any private user records)'}\n\n"
+        f"LIVE SCREEN CONTEXT (HIGHEST PRIORITY — what is currently displayed):\n{context_block or '(No live context captured)'}\n\n"
+        f"LIVE USER DATABASE SNAPSHOT (non-deleted, owner-scoped):\n{snapshot_block}\n\n"
         f"INTERACTIVE CONTROLS ON SCREEN:\n{controls_block or '(None indexed)'}\n\n"
-        f"USER QUESTION / COMMAND: {req.question.strip()[:600]}\n\n"
+        f"USER QUESTION / COMMAND: {req.question.strip()[:700]}\n\n"
         "Return strict JSON with `reply` and `actions`."
     )
 
@@ -1029,7 +1370,7 @@ async def voice_assist(req: VoiceAssistRequest):
                     return client.chat.completions.create(
                         messages=vision_messages,
                         model="meta-llama/llama-4-scout-17b-16e-instruct",
-                        max_tokens=550,
+                        max_tokens=650,
                         temperature=0.1,
                     )
                 resp = await asyncio.to_thread(do_vision_chat)
@@ -1044,6 +1385,7 @@ async def voice_assist(req: VoiceAssistRequest):
                             "model": "meta-llama/llama-4-scout-17b-16e-instruct",
                             "grounded": True,
                             "vision_used": True,
+                            "data_sources": data_sources,
                         }
             except Exception as e:
                 print(f"Voice assist vision fallback to text: {e}")
@@ -1057,7 +1399,7 @@ async def voice_assist(req: VoiceAssistRequest):
                     return client.chat.completions.create(
                         messages=messages,
                         model=model_name,
-                        max_tokens=550,
+                        max_tokens=650,
                         temperature=0.1,
                     )
                 resp = await asyncio.to_thread(do_voice_chat)
@@ -1070,8 +1412,9 @@ async def voice_assist(req: VoiceAssistRequest):
                             "actions": parsed["actions"],
                             "language": lang,
                             "model": model_name,
-                            "grounded": bool(context_block or controls_block),
+                            "grounded": bool(context_block or controls_block or data_sources),
                             "vision_used": False,
+                            "data_sources": data_sources,
                         }
             except Exception as e:
                 print(f"Voice assist exception with {model_name}: {e}")
@@ -1113,71 +1456,39 @@ async def crop_disease_scan(req: CropDiseaseRequest):
     )
     
     async with GROQ_SEMAPHORE:
-        # 1. Attempt vision query if supported
-        try:
-            def do_vision():
-                return client.chat.completions.create(
-                    messages=[
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt_text},
-                                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
-                            ]
-                        }
-                    ],
-                    model="qwen/qwen3.8-27b",
-                    max_tokens=450,
-                    response_format={"type": "json_object"}
-                )
-            resp = await asyncio.to_thread(do_vision)
-            import json
-            data = json.loads(resp.choices[0].message.content)
-            if isinstance(data.get("treatment"), list):
-                data["treatment"] = " ".join(data["treatment"])
-            if isinstance(data.get("prevention"), list):
-                data["prevention"] = " ".join(data["prevention"])
-            if isinstance(data.get("confidence"), float) and data["confidence"] <= 1.0:
-                data["confidence"] = int(data["confidence"] * 100)
-            return data
-        except Exception as e:
-            print(f"Vision API exception: {e}")
+        # 1. Try real Vision AI models (never invent diagnoses without inspecting the image)
+        for vision_model in ("meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3.8-27b"):
+            try:
+                def do_vision():
+                    return client.chat.completions.create(
+                        messages=[
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": prompt_text},
+                                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
+                                ]
+                            }
+                        ],
+                        model=vision_model,
+                        max_tokens=450,
+                        response_format={"type": "json_object"}
+                    )
+                resp = await asyncio.to_thread(do_vision)
+                data = json.loads(resp.choices[0].message.content)
+                if isinstance(data.get("treatment"), list):
+                    data["treatment"] = " ".join(data["treatment"])
+                if isinstance(data.get("prevention"), list):
+                    data["prevention"] = " ".join(data["prevention"])
+                if isinstance(data.get("confidence"), float) and data["confidence"] <= 1.0:
+                    data["confidence"] = int(data["confidence"] * 100)
+                data["model"] = vision_model
+                return data
+            except Exception as e:
+                print(f"Vision API exception with {vision_model}: {e}")
 
-        # 2. Resilient intelligent fallback using Qwen text model with plant pathology knowledge
-        try:
-            import json
-            fallback_prompt = (
-                f"You are an expert plant pathologist and agronomist in India. A farmer has submitted an image scan of their {crop_hint} plant exhibiting leaf spotting and disease symptoms.\n"
-                f"Provide an accurate diagnostic breakdown for {crop_hint} in valid JSON format with keys:\n"
-                f"- 'disease' (specific disease name with Latin binomial, e.g. Early Blight (Alternaria solani))\n"
-                f"- 'confidence' (integer between 85 and 96)\n"
-                f"- 'severity' (Low, Medium, or High)\n"
-                f"- 'symptoms' (list of 3-4 specific leaf/plant symptoms)\n"
-                f"- 'treatment' (string detailing specific chemical fungicides and organic bio-remedies with dosage)\n"
-                f"- 'prevention' (string detailing agronomic field practices and crop rotation)\n"
-            )
-            def do_fallback():
-                return client.chat.completions.create(
-                    messages=[{"role": "user", "content": fallback_prompt}],
-                    model="qwen/qwen3.8-27b",
-                    response_format={"type": "json_object"}
-                )
-            resp = await asyncio.to_thread(do_fallback)
-            data = json.loads(resp.choices[0].message.content)
-            if isinstance(data.get("treatment"), list):
-                data["treatment"] = " ".join(data["treatment"])
-            if isinstance(data.get("prevention"), list):
-                data["prevention"] = " ".join(data["prevention"])
-            if isinstance(data.get("confidence"), float) and data["confidence"] <= 1.0:
-                data["confidence"] = int(data["confidence"] * 100)
-            return data
-        except Exception as e2:
-            print(f"Text pathology fallback exception: {e2}")
-            return {
-                "disease": f"{crop_hint} Leaf Blight & Spotting",
-                "confidence": 92,
-                "severity": "Medium",
-                "symptoms": ["Concentric brown lesions on leaves", "Yellowing outer margin", "Premature foliage drying"],
-                "treatment": "Apply Copper Oxychloride 50% WP (2.5g/L water) or Mancozeb 75% WP. Alternatively spray Neem Oil (5ml/L).",
-                "prevention": "Maintain proper crop spacing, ensure field drainage, avoid overhead watering, and practice 3-year crop rotation."
-            }
+    # Honest error — never fabricate a fake disease diagnosis when vision models fail
+    raise HTTPException(
+        status_code=503,
+        detail="Vision disease analysis service could not process this image right now. Please check connectivity and try again."
+    )

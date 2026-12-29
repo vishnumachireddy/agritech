@@ -314,6 +314,15 @@ const TabSoilAnalysis = () => {
     soil_type: "Black", rainfall: 125
   });
 
+  useEffect(() => {
+    contextService.setScreenData("cropGuidance", {
+      activeTab: "soil",
+      form,
+      result,
+      availableActions: ["run_soil_analysis", "generate_crop_recommendation"],
+    });
+  }, [form, result]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isNaN(Number(form.rainfall))) {
@@ -386,6 +395,15 @@ const TabProfitEstimation = () => {
 
   const [form, setForm] = useState({ crop_name: "Cotton", land_size: 2.5 });
 
+  useEffect(() => {
+    contextService.setScreenData("cropGuidance", {
+      activeTab: "profit",
+      form,
+      result,
+      availableActions: ["estimate_profit", "generate_crop_recommendation"],
+    });
+  }, [form, result]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -443,6 +461,15 @@ const TabMarketStrategy = () => {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [form, setForm] = useState({ crop_name: "Cotton", current_price: 65, storage_capacity_months: 3 });
+
+  useEffect(() => {
+    contextService.setScreenData("cropGuidance", {
+      activeTab: "market",
+      form,
+      result,
+      availableActions: ["check_market_strategy", "estimate_profit"],
+    });
+  }, [form, result]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -535,6 +562,15 @@ const TabChat = () => {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    contextService.setScreenData("cropGuidance", {
+      activeTab: "chat",
+      lastReply: [...messages].reverse().find((m) => m.role === "bot")?.text || "",
+      messageCount: messages.length,
+      availableActions: ["ask_crop_advisory"],
+    });
+  }, [messages]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || loading) return;
@@ -544,21 +580,23 @@ const TabChat = () => {
     setMessages(prev => [...prev, { role: 'user', text: userMsg }]);
     setLoading(true);
 
-    const outgoingMsg = isTelugu 
-      ? `${userMsg} (దయచేసి రైతులకు సులభంగా అర్థమయ్యే విధంగా సరళమైన తెలుగులో సమాధానం ఇవ్వండి)`
+    const hasTeluguInput = /[\u0C00-\u0C7F]/.test(userMsg);
+    const replyTe = isTelugu || hasTeluguInput;
+    const outgoingMsg = replyTe
+      ? `${userMsg} (దయచేసి రైతులకు సులభంగా అర్థమయ్యే విధంగా సహజమైన తెలుగులో సమాధానం ఇవ్వండి)`
       : userMsg;
 
     try {
       const res = await fetchWithTimeout(`${API_BASE}/chat`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: outgoingMsg })
-      });
+      }, 9000);
       if (!res.ok) throw new Error("API request failed");
       const data = await res.json();
       setMessages(prev => [...prev, { role: 'bot', text: data.response }]);
     } catch (err: any) {
       toast.error(err.message);
-      setMessages(prev => [...prev, { role: 'bot', text: isTelugu ? "సర్వర్ కనెక్ట్ చేయడంలో సమస్య ఏర్పడింది." : "Error connecting to backend." }]);
+      setMessages(prev => [...prev, { role: 'bot', text: replyTe ? "సర్వర్ కనెక్ట్ చేయడంలో సమస్య ఏర్పడింది." : "Error connecting to backend." }]);
     } finally {
       setLoading(false);
     }

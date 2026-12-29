@@ -28,7 +28,10 @@ const MyOrders = () => {
   const fetchOrders = async () => {
     if (!user) return;
     try {
-      const res = await fetch(`${API_BASE}/orders?consumer_id=${encodeURIComponent(user.id)}`);
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const res = await fetch(`${API_BASE}/orders?consumer_id=${encodeURIComponent(user.id)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       let data: any[] = [];
       if (res.ok) {
         const raw = await res.json();

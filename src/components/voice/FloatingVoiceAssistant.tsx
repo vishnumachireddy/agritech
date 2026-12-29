@@ -34,6 +34,7 @@ import {
   Sprout,
   Truck,
   Users,
+  Repeat,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +58,9 @@ export const FloatingVoiceAssistant: React.FC = () => {
     error,
     screenCaptureSupported,
     screenCaptureState,
+    voiceInputMode,
+    whisperAvailable,
+    continuousMode,
     startListening,
     stopListening,
     sendText,
@@ -69,6 +73,8 @@ export const FloatingVoiceAssistant: React.FC = () => {
     setIsOpen,
     startScreenCapture,
     stopScreenCapture,
+    setVoiceInputMode,
+    toggleContinuousMode,
   } = useVoiceAssistant();
 
   const { language, toggleLanguage, isTelugu } = useLanguage();
@@ -184,32 +190,29 @@ export const FloatingVoiceAssistant: React.FC = () => {
         <div
           role="region"
           aria-label="AgroSmart Voice Assistant"
-          className="mb-3 w-[calc(100vw-32px)] sm:w-[420px] max-h-[82vh] h-[540px] bg-card border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-200"
+          className="mb-3 w-[calc(100vw-32px)] sm:w-[420px] max-h-[78dvh] h-[540px] bg-card border border-border rounded-2xl shadow-lg flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200"
         >
           {/* Header */}
-          <div className="bg-primary/10 border-b border-border/80 px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
+          <div className="bg-primary/5 border-b border-border px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center transition-all ${
+                className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center transition-colors ${
                   isListening
-                    ? "bg-red-500 text-white animate-pulse"
+                    ? "bg-red-600 text-white"
                     : isSpeaking
-                    ? "bg-primary text-primary-foreground shadow-md"
-                    : "bg-primary/20 text-primary"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-primary/15 text-primary"
                 }`}
               >
-                {isListening ? <Mic className="w-5 h-5 animate-bounce" /> : <Sparkles className="w-5 h-5" />}
+                {isListening ? <Mic className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="font-semibold text-sm leading-none text-foreground truncate">
+                  <h3 className="font-semibold text-sm leading-tight text-foreground truncate">
                     {isTelugu ? "అగ్రోస్మార్ట్ వాయిస్" : "AgroSmart Voice"}
                   </h3>
                   {isSpeaking && (
-                    <span className="flex h-2 w-2 relative shrink-0">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                    </span>
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" aria-label="Speaking" />
                   )}
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{statusLabel}</p>
@@ -217,7 +220,7 @@ export const FloatingVoiceAssistant: React.FC = () => {
             </div>
 
             {/* Quick Controls */}
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 onClick={toggleLanguage}
@@ -227,31 +230,6 @@ export const FloatingVoiceAssistant: React.FC = () => {
                 <Globe className="w-3 h-3 text-primary" />
                 <span>{language === "en" ? "EN" : "తె"}</span>
               </button>
-
-              {screenCaptureSupported && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    screenCaptureState.active ? stopScreenCapture() : void startScreenCapture()
-                  }
-                  className={`p-1.5 rounded-md transition-colors ${
-                    screenCaptureState.active
-                      ? "text-emerald-600 bg-emerald-500/15"
-                      : "text-muted-foreground hover:bg-muted"
-                  }`}
-                  title={
-                    screenCaptureState.active
-                      ? "Stop screen share"
-                      : "Share screen explicitly (opt-in)"
-                  }
-                >
-                  {screenCaptureState.active ? (
-                    <MonitorOff className="w-4 h-4" />
-                  ) : (
-                    <Monitor className="w-4 h-4" />
-                  )}
-                </button>
-              )}
 
               <button
                 type="button"
@@ -277,15 +255,6 @@ export const FloatingVoiceAssistant: React.FC = () => {
 
               <button
                 type="button"
-                onClick={repeatLastResponse}
-                className="p-1.5 rounded-md text-muted-foreground hover:bg-muted transition-colors"
-                title="Repeat Response / మళ్లీ చెప్పు"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
                 onClick={() => {
                   stopListening();
                   stopSpeaking();
@@ -299,16 +268,92 @@ export const FloatingVoiceAssistant: React.FC = () => {
             </div>
           </div>
 
-          {/* Live Active Screen Context Indicator */}
-          <div className="px-3 py-1 bg-muted/60 border-b border-border/70 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-            <span className="truncate font-medium">
+          {/* Live Active Screen Context & Voice Mode Controls */}
+          <div className="px-3 py-1.5 bg-muted/60 border-b border-border/70 flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
+            <span className="truncate font-medium min-w-0 flex-1">
               {contextService.getLiveStatusBadge(location.pathname, language)}
             </span>
-            {screenCaptureState.active && (
-              <span className="shrink-0 font-semibold text-emerald-600 dark:text-emerald-400">
-                Vision ON
-              </span>
-            )}
+            <div className="flex items-center gap-1 shrink-0">
+              <div
+                className="inline-flex rounded-md border border-border bg-background p-0.5"
+                role="group"
+                aria-label="Speech recognition language mode"
+                title={
+                  whisperAvailable
+                    ? "Auto mode uses Groq Whisper STT for Telugu + English code-switching"
+                    : "Browser speech recognition mode (Auto defaults to UI language)"
+                }
+              >
+                {(["auto", "en", "te"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setVoiceInputMode(mode)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                      voiceInputMode === mode
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {mode === "auto" ? "Auto" : mode === "en" ? "EN" : "తె"}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={toggleContinuousMode}
+                title={
+                  continuousMode
+                    ? "Continuous follow-up listening ON"
+                    : "Continuous follow-up listening OFF"
+                }
+                aria-pressed={continuousMode}
+                className={`p-1 rounded border transition-colors ${
+                  continuousMode
+                    ? "bg-primary/15 border-primary/40 text-primary"
+                    : "bg-background border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Repeat className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={repeatLastResponse}
+                className="p-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground transition-colors"
+                title="Repeat Response / మళ్లీ చెప్పు"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+              {screenCaptureSupported && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    screenCaptureState.active ? stopScreenCapture() : void startScreenCapture()
+                  }
+                  className={`p-1 rounded border transition-colors ${
+                    screenCaptureState.active
+                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-600"
+                      : "bg-background border-border text-muted-foreground hover:text-foreground"
+                  }`}
+                  title={
+                    screenCaptureState.active
+                      ? "Stop screen share"
+                      : "Share screen explicitly (opt-in)"
+                  }
+                >
+                  {screenCaptureState.active ? (
+                    <MonitorOff className="w-3 h-3" />
+                  ) : (
+                    <Monitor className="w-3 h-3" />
+                  )}
+                </button>
+              )}
+              {screenCaptureState.active && (
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                  Vision ON
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Explicit Screen Share Status Bar */}
@@ -339,7 +384,12 @@ export const FloatingVoiceAssistant: React.FC = () => {
                       : "bg-muted text-foreground rounded-bl-xs border border-border/60"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap leading-relaxed">{item.text}</p>
+                  <p
+                    lang={/[\u0C00-\u0C7F]/.test(item.text) ? "te" : "en"}
+                    className={`whitespace-pre-wrap ${/[\u0C00-\u0C7F]/.test(item.text) ? "font-telugu leading-7" : "leading-relaxed"}`}
+                  >
+                    {item.text}
+                  </p>
 
                   {Array.isArray(item.executedActions) && item.executedActions.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1">
@@ -683,8 +733,8 @@ export const FloatingVoiceAssistant: React.FC = () => {
 
       {/* Floating Action Button */}
       <div className="relative flex items-center">
-        {isListening && <span className="absolute -inset-1 rounded-full bg-red-500/30 animate-ping pointer-events-none" />}
-        {isSpeaking && <span className="absolute -inset-1 rounded-full bg-emerald-500/30 animate-pulse pointer-events-none" />}
+        {isListening && <span className="absolute -inset-1 rounded-full bg-red-500/25 pointer-events-none" />}
+        {isSpeaking && <span className="absolute -inset-1 rounded-full bg-emerald-500/25 pointer-events-none" />}
 
         <button
           type="button"
@@ -696,12 +746,12 @@ export const FloatingVoiceAssistant: React.FC = () => {
               ? "అగ్రోస్మార్ట్ వాయిస్ సహాయకుడిని ప్రారంభించండి"
               : "Activate AgroSmart Voice Assistant"
           }
-          className={`relative group flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-xl transition-all duration-300 transform active:scale-95 ${
+          className={`relative group flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-lg transition-colors duration-200 active:scale-95 ${
             isListening
-              ? "bg-red-600 text-white ring-4 ring-red-400/50 scale-105"
+              ? "bg-red-600 text-white ring-4 ring-red-400/40"
               : isSpeaking
-              ? "bg-emerald-600 text-white ring-4 ring-emerald-400/50"
-              : "bg-primary text-primary-foreground hover:scale-105 hover:shadow-2xl"
+              ? "bg-emerald-600 text-white ring-4 ring-emerald-400/40"
+              : "bg-primary text-primary-foreground hover:bg-primary/90"
           }`}
           title={
             isTelugu
@@ -710,15 +760,15 @@ export const FloatingVoiceAssistant: React.FC = () => {
           }
         >
           {isListening ? (
-            <Mic className="w-6 h-6 animate-pulse" />
+            <Mic className="w-6 h-6" />
           ) : isSpeaking ? (
-            <Volume2 className="w-6 h-6 animate-bounce" />
+            <Volume2 className="w-6 h-6" />
           ) : (
             <Mic className="w-6 h-6" />
           )}
           <span
             className={`absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-background ${
-              isListening ? "bg-red-500" : isSpeaking ? "bg-emerald-400 animate-pulse" : "bg-primary-foreground"
+              isListening ? "bg-red-500" : isSpeaking ? "bg-emerald-400" : "bg-primary-foreground"
             }`}
           />
         </button>

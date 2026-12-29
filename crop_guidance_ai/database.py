@@ -74,6 +74,10 @@ government_schemes_collection = db.get_collection("government_schemes")
 crop_traceability_collection = db.get_collection("crop_traceability")
 email_logs_collection = db.get_collection("email_logs")
 weather_alert_logs_collection = db.get_collection("weather_alert_logs")
+deletion_audit_logs_collection = db.get_collection("deletion_audit_logs")
+archived_records_collection = db.get_collection("archived_records")
+archive_backups_collection = db.get_collection("archive_backups")
+retention_policies_collection = db.get_collection("retention_policies")
 
 async def ensure_database_indexes():
     """Ensure all required production indexes exist on startup."""
@@ -126,6 +130,19 @@ async def ensure_database_indexes():
         # 9. Email Logs (Audit & Deduplication)
         await email_logs_collection.create_index([("event_key", pymongo.ASCENDING), ("recipient", pymongo.ASCENDING)])
         await email_logs_collection.create_index("created_at")
+
+        # 10. Soft-delete & Archival Indexes
+        for col in (
+            profiles_collection, crops_collection, orders_collection,
+            bulk_orders_collection, drone_bookings_collection,
+            market_prices_collection, notifications_collection,
+            government_schemes_collection, spray_providers_collection,
+        ):
+            await col.create_index([("is_deleted", pymongo.ASCENDING), ("is_archived", pymongo.ASCENDING)])
+            await col.create_index("deleted_at")
+        await deletion_audit_logs_collection.create_index([("collection", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)])
+        await archived_records_collection.create_index([("source_collection", pymongo.ASCENDING), ("source_record_id", pymongo.ASCENDING)])
+        await archive_backups_collection.create_index("backup_id", unique=True, sparse=True)
 
         logger.info("MongoDB indexes verified and ready.")
     except Exception as e:

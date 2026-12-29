@@ -126,17 +126,22 @@ const RegionalInsights = () => {
   const [loading, setLoading] = useState(true);
   const [topCrop, setTopCrop] = useState("");
   const [bestProfit, setBestProfit] = useState("");
+  const [dataSource, setDataSource] = useState<"live" | "benchmark">("live");
+
+  const season = new Date().getMonth() >= 5 && new Date().getMonth() <= 9 ? "Kharif" : "Rabi";
 
   useEffect(() => {
     contextService.setScreenData("regionalInsights", {
       region,
+      season,
+      dataSource,
       topCrop,
       bestProfit,
       sowingData,
       profitData,
       availableActions: ["switch_region", "compare_crop_profit"],
     });
-  }, [region, topCrop, bestProfit, sowingData, profitData]);
+  }, [region, season, dataSource, topCrop, bestProfit, sowingData, profitData]);
 
   // Sync user profile region once available
   useEffect(() => {
@@ -189,6 +194,7 @@ const RegionalInsights = () => {
 
             setSowingData(sowing);
             setProfitData(profit);
+            setDataSource("live");
             if (sowing.length > 0) setTopCrop(sowing.sort((a, b) => b.value - a.value)[0].name);
             if (profit.length > 0) setBestProfit(profit.sort((a, b) => b.value - a.value)[0].name);
             setLoading(false);
@@ -196,16 +202,18 @@ const RegionalInsights = () => {
           }
         }
 
-        // Use regional benchmark data
+        // Reference benchmark fallback (explicitly labeled as benchmark, never disguised as live farmer rows)
         const benchmark = REGIONAL_BENCHMARKS[region] || REGIONAL_BENCHMARKS["Telangana"];
         setSowingData(benchmark.sowing);
         setProfitData(benchmark.profit);
+        setDataSource("benchmark");
         setTopCrop(benchmark.top);
         setBestProfit(benchmark.best);
       } catch (err) {
         const benchmark = REGIONAL_BENCHMARKS[region] || REGIONAL_BENCHMARKS["Telangana"];
         setSowingData(benchmark.sowing);
         setProfitData(benchmark.profit);
+        setDataSource("benchmark");
         setTopCrop(benchmark.top);
         setBestProfit(benchmark.best);
       } finally {
@@ -215,8 +223,6 @@ const RegionalInsights = () => {
 
     fetchData();
   }, [region]);
-
-  const season = new Date().getMonth() >= 5 && new Date().getMonth() <= 9 ? "Kharif" : "Rabi";
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -243,8 +249,23 @@ const RegionalInsights = () => {
             <Calendar className="w-4 h-4 text-muted-foreground flex-shrink-0" />
             <span>Season: <span className="text-primary font-semibold">{season}</span></span>
           </div>
+          <span
+            className={`px-2.5 py-1 rounded-full text-xs font-medium border ${
+              dataSource === "live"
+                ? "bg-primary/10 text-primary border-primary/20"
+                : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+            }`}
+          >
+            {dataSource === "live" ? "Live Farmer Data" : "Reference Benchmark"}
+          </span>
         </div>
       </div>
+
+      {!loading && dataSource === "benchmark" && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+          No live farmer crop records are registered for <strong>{region}</strong> yet. Showing regional reference benchmarks instead.
+        </div>
+      )}
 
       {loading ? (
         <div className="bg-card rounded-xl p-8 sm:p-12 text-center card-shadow border border-border flex justify-center">

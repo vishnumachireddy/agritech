@@ -129,10 +129,12 @@ const DroneBooking = () => {
     setApiError(null);
     const errors: string[] = [];
     try {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
       // 1. Fetch ALL spray providers (Drone + Pump) so UI filters accurately and voice sees every operator
       let loadedProviders: Provider[] = [];
       try {
-        const providersRes = await fetch(`${API_BASE}/spray-providers`);
+        const providersRes = await fetch(`${API_BASE}/spray-providers`, { headers: authHeaders });
         if (!providersRes.ok) {
           throw new Error(`Providers HTTP ${providersRes.status}`);
         }
@@ -156,13 +158,17 @@ const DroneBooking = () => {
 
       // 2. Fetch Farmer Bookings
       try {
-        const farmerId = user?.id || "farmer-demo-1";
-        const bookingsRes = await fetch(`${API_BASE}/drone-bookings?farmer_id=${farmerId}`);
-        if (!bookingsRes.ok) {
-          throw new Error(`Bookings HTTP ${bookingsRes.status}`);
+        const farmerId = user?.id;
+        if (!farmerId) {
+          setBookings([]);
+        } else {
+          const bookingsRes = await fetch(`${API_BASE}/drone-bookings?farmer_id=${encodeURIComponent(farmerId)}`, { headers: authHeaders });
+          if (!bookingsRes.ok) {
+            throw new Error(`Bookings HTTP ${bookingsRes.status}`);
+          }
+          const bookingsList = await bookingsRes.json();
+          setBookings(Array.isArray(bookingsList) ? bookingsList : []);
         }
-        const bookingsList = await bookingsRes.json();
-        setBookings(Array.isArray(bookingsList) ? bookingsList : []);
       } catch (bErr: any) {
         errors.push(`Could not load your bookings (${bErr?.message || "network error"}).`);
       }

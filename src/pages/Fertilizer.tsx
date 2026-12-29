@@ -31,6 +31,7 @@ const Fertilizer = () => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
     contextService.setScreenData("fertilizer", {
       messageCount: messages.length,
+      lastUserQuestion: [...messages].reverse().find((m) => m.role === "user")?.text || "",
       lastBotReply: [...messages].reverse().find((m) => m.role === "bot")?.text || "",
       availableActions: ["ask_fertilizer_question", "ask_npk_dosage"],
     });
@@ -44,41 +45,51 @@ const Fertilizer = () => {
     setMessages((prev) => [...prev, { role: "user", text: userMsg, time: now }]);
     setLoading(true);
 
-    const outgoingMsg = isTelugu 
-      ? `${userMsg} (దయచేసి రైతులకు సులభంగా అర్థమయ్యే విధంగా సరళమైన తెలుగులో సమాధానం ఇవ్వండి)`
+    const hasTeluguInput = /[\u0C00-\u0C7F]/.test(userMsg);
+    const replyLang = isTelugu || hasTeluguInput ? "te" : "en";
+    const outgoingMsg = replyLang === "te"
+      ? `${userMsg} (దయచేసి రైతులకు సులభంగా అర్థమయ్యే సహజమైన తెలుగులో సమాధానం ఇవ్వండి)`
       : userMsg;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5500);
+    const timeoutId = setTimeout(() => controller.abort(), 9000);
 
     try {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
       const res = await fetch(`${API_BASE}/fertilizer-chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: outgoingMsg }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ message: outgoingMsg, language: replyLang }),
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
 
-      if (!res.ok) throw new Error("Backend chat service unreachable");
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || `Server returned HTTP ${res.status}`);
+      }
       const data = await res.json();
 
       const botTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setMessages((prev) => [...prev, { role: "bot", text: data.reply || "I couldn't process that. Please try again.", time: botTime }]);
+      setMessages((prev) => [...prev, { role: "bot", text: data.reply || (replyLang === "te" ? "సమాధానం అందలేదు. మళ్లీ ప్రయత్నించండి." : "I couldn't process that. Please try again."), time: botTime }]);
     } catch (err: unknown) {
       clearTimeout(timeoutId);
       const msg = err instanceof Error ? err.message : "Failed to get response";
-      console.warn("Fertilizer chat network error or timeout:", msg);
+      console.warn("Fertilizer chat error:", msg);
       const botTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       setMessages((prev) => [
-        ...prev, 
-        { 
-          role: "bot", 
-          text: isTelugu 
-            ? "సమతుల్య పంట పోషణ కోసం, NPK ని 4:2:1 నిష్పత్తిలో వాడండి. అజోస్పిరిల్లమ్ మరియు సేంద్రీయ ఎరువులతో యూరియాను కలపడం ద్వారా నేల సారం పెరుగుతుంది."
-            : "For balanced nutrition, apply NPK in 4:2:1 ratio. Combine Urea with bio-fertilizers and organic manure.", 
-          time: botTime 
-        }
+        ...prev,
+        {
+          role: "bot",
+          text:
+            replyLang === "te"
+              ? "ప్రస్తుతం AI ఎరువుల సలహా సేవ అందుబాటులో లేదు. దయచేసి ఇంటర్నెట్ కనెక్షన్ తనిఖీ చేసి కొద్దిసేపటి తర్వాత మళ్లీ ప్రయత్నించండి."
+              : `Could not retrieve live fertilizer advice right now (${msg}). Please retry in a moment.`,
+          time: botTime,
+        },
       ]);
     } finally {
       setLoading(false);

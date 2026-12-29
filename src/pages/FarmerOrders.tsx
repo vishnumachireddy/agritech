@@ -43,21 +43,11 @@ const FarmerOrders = () => {
         ...(token ? { Authorization: `Bearer ${token}` } : {})
       };
 
-      const res = await fetch(`${API_BASE}/orders?farmer_id=${user.id}`, { headers });
+      const res = await fetch(`${API_BASE}/orders?farmer_id=${encodeURIComponent(user.id)}`, { headers });
       let data: any[] = [];
       if (res.ok) {
-        data = await res.json();
-      }
-
-      if (!Array.isArray(data) || data.length === 0) {
-        const allRes = await fetch(`${API_BASE}/orders`, { headers });
-        if (allRes.ok) {
-          const allOrders = await allRes.json();
-          if (Array.isArray(allOrders)) {
-            // Strict owner scoping — NEVER leak another farmer's orders
-            data = allOrders.filter((o: any) => o.farmer_id === user.id);
-          }
-        }
+        const raw = await res.json();
+        data = Array.isArray(raw) ? raw.filter((o: any) => o.farmer_id === user.id) : [];
       }
 
       if (Array.isArray(data) && data.length > 0) {

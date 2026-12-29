@@ -11,8 +11,25 @@ import asyncio
 import secrets
 import logging
 from auth import verify_password, get_password_hash, create_access_token, decode_access_token
-from database import db, profiles_collection, crops_collection, orders_collection, is_mongo_online, mark_mongo_offline
+import database as _db_mod
+from database import db, profiles_collection, crops_collection, orders_collection, mark_mongo_offline
 from cache_service import cache_service
+from soft_delete import (
+    AUDIT_LOGS,
+    ARCHIVED_RECORDS,
+    ARCHIVE_BACKUPS,
+    RETENTION_POLICIES,
+    DEFAULT_RETENTION_POLICIES,
+    not_deleted_mongo_filter,
+    is_active_record,
+    build_soft_delete_fields,
+    build_restore_fields,
+    check_restore_conflict,
+    is_record_inactive_for_archive,
+    write_audit_log,
+    create_backup_snapshot,
+    utc_now_iso,
+)
 from email_service import (
     send_otp_email,
     send_order_delivery_email,
@@ -595,7 +612,7 @@ async def dispatch_automated_order_email(order: dict, new_status: str):
         customer_id = order.get("customer_id") or order.get("user_id")
 
         if not customer_email and customer_id:
-            if is_mongo_online:
+            if _db_mod.is_mongo_online:
                 try:
                     p = await profiles_collection.find_one({"id": customer_id}, {"email": 1, "full_name": 1, "_id": 0})
                     if p:
@@ -622,7 +639,7 @@ async def dispatch_automated_order_email(order: dict, new_status: str):
         farmer_id = order.get("farmer_id")
         if farmer_id:
             farmer_email = None
-            if is_mongo_online:
+            if _db_mod.is_mongo_online:
                 try:
                     f = await profiles_collection.find_one({"id": farmer_id}, {"email": 1, "full_name": 1, "_id": 0})
                     if f:
@@ -653,7 +670,7 @@ async def get_interested_buyers_for_crop(crop_name: str, region: Optional[str] =
     clean_crop = (crop_name or "").strip()
 
     try:
-        if is_mongo_online:
+        if _db_mod.is_mongo_online:
             # 1. Query past orders / bulk_orders matching this crop
             regex_query = {"$regex": clean_crop, "$options": "i"} if clean_crop else {"$exists": True}
             orders_cur = db.get_collection("orders").find(
@@ -725,7 +742,7 @@ async def dispatch_crop_production_events(crop: dict, event: str = "created"):
         farmer_email = crop.get("farmer_email")
 
         # Resolve farmer email
-        if not farmer_email and farmer_id and is_mongo_online:
+        if not farmer_email and farmer_id and _db_mod.is_mongo_online:
             try:
                 p = await profiles_collection.find_one({"id": farmer_id}, {"email": 1, "full_name": 1, "_id": 0})
                 if p:
@@ -774,7 +791,7 @@ async def dispatch_crop_production_update_events(previous_crop: dict, update_dat
         farmer_id = merged.get("farmer_id")
         farmer_email = merged.get("farmer_email")
 
-        if not farmer_email and farmer_id and is_mongo_online:
+        if not farmer_email and farmer_id and _db_mod.is_mongo_online:
             try:
                 p = await profiles_collection.find_one({"id": farmer_id}, {"email": 1, "full_name": 1, "_id": 0})
                 if p:
@@ -841,7 +858,7 @@ async def dispatch_bulk_order_lifecycle_email(order: dict, event_type: str):
         farmer_email = order.get("farmer_email")
         farmer_id = order.get("farmer_id")
 
-        if not customer_email and customer_id and is_mongo_online:
+        if not customer_email and customer_id and _db_mod.is_mongo_online:
             try:
                 p = await profiles_collection.find_one({"id": customer_id}, {"email": 1, "full_name": 1, "_id": 0})
                 if p:
@@ -850,7 +867,7 @@ async def dispatch_bulk_order_lifecycle_email(order: dict, event_type: str):
             except Exception:
                 pass
 
-        if not farmer_email and farmer_id and is_mongo_online:
+        if not farmer_email and farmer_id and _db_mod.is_mongo_online:
             try:
                 p = await profiles_collection.find_one({"id": farmer_id}, {"email": 1, "full_name": 1, "_id": 0})
                 if p:
@@ -905,7 +922,7 @@ async def register(req: RegisterRequest):
         clean_email = req.email.strip().lower()
         clean_otp = req.otp.strip()
         record = OTP_STORE.get(clean_email)
-        if not record and is_mongo_online:
+        if not record and _db_mod.is_mongo_online:
             try:
                 record = await db.get_collection("auth_otps").find_one({"email": clean_email})
             except Exception:
@@ -1060,7 +1077,7 @@ async def send_otp_endpoint(req: SendOtpRequest):
 
     OTP_STORE[email] = otp_data
 
-    if is_mongo_online:
+    if _db_mod.is_mongo_online:
         try:
             await db.get_collection("auth_otps").update_one(
                 {"email": email},
@@ -1095,7 +1112,7 @@ async def verify_otp_endpoint(req: VerifyOtpRequest):
     otp = req.otp.strip()
 
     record = OTP_STORE.get(email)
-    if not record and is_mongo_online:
+    if not record and _db_mod.is_mongo_online:
         try:
             record = await db.get_collection("auth_otps").find_one({"email": email})
         except Exception:
@@ -1113,7 +1130,7 @@ async def verify_otp_endpoint(req: VerifyOtpRequest):
     record["verified"] = True
     OTP_STORE[email] = record
 
-    if is_mongo_online:
+    if _db_mod.is_mongo_online:
         try:
             await db.get_collection("auth_otps").update_one({"email": email}, {"$set": {"verified": True}})
             await profiles_collection.update_many({"email": email}, {"$set": {"is_email_verified": True}})
@@ -1136,7 +1153,7 @@ async def reset_password_endpoint(req: ResetPasswordRequest):
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
 
     record = OTP_STORE.get(email)
-    if not record and is_mongo_online:
+    if not record and _db_mod.is_mongo_online:
         try:
             record = await db.get_collection("auth_otps").find_one({"email": email})
         except Exception:
@@ -1151,7 +1168,7 @@ async def reset_password_endpoint(req: ResetPasswordRequest):
     hashed_pw = get_password_hash(new_password)
 
     user_found = False
-    if is_mongo_online:
+    if _db_mod.is_mongo_online:
         try:
             res = await profiles_collection.update_many({"email": email}, {"$set": {"password": hashed_pw}})
             if res.modified_count > 0:
@@ -1168,7 +1185,7 @@ async def reset_password_endpoint(req: ResetPasswordRequest):
         raise HTTPException(status_code=404, detail="No registered account found with this email address")
 
     OTP_STORE.pop(email, None)
-    if is_mongo_online:
+    if _db_mod.is_mongo_online:
         try:
             await db.get_collection("auth_otps").delete_many({"email": email})
         except Exception:
@@ -1186,29 +1203,455 @@ async def reset_password_endpoint(req: ResetPasswordRequest):
 async def call_rpc(func_name: str, request: Request):
     try:
         if func_name == "get_public_farmer_profiles":
-            cursor = profiles_collection.find({"role": "farmer"}, {"_id": 0, "password": 0})
+            cursor = profiles_collection.find(not_deleted_mongo_filter({"role": "farmer"}), {"_id": 0, "password": 0})
             farmers = await cursor.to_list(length=1000)
             if farmers:
                 return farmers
         if func_name in ("count_farmers", "count_farmers_rpc"):
-            count = await profiles_collection.count_documents({"role": "farmer"})
+            count = await profiles_collection.count_documents(not_deleted_mongo_filter({"role": "farmer"}))
             return count
         if func_name == "count_consumers":
-            count = await profiles_collection.count_documents({"role": "consumer"})
+            count = await profiles_collection.count_documents(not_deleted_mongo_filter({"role": "consumer"}))
             return count
+        if func_name == "get_avg_market_price":
+            cursor = db.get_collection("crops").find(not_deleted_mongo_filter({}), {"price": 1, "_id": 0})
+            rows = await cursor.to_list(length=1000)
+            prices = [float(r["price"]) for r in rows if isinstance(r.get("price"), (int, float)) and r["price"] > 0]
+            if prices:
+                return round(sum(prices) / len(prices), 2)
     except Exception as e:
         print(f"MongoDB RPC fallback for {func_name}: {e}")
 
     if func_name == "get_public_farmer_profiles":
-        return [u for u in IN_MEMORY_USERS if u.get("role") == "farmer"]
+        return [{k: v for k, v in u.items() if k not in ("password", "_id")} for u in IN_MEMORY_USERS if u.get("role") == "farmer" and is_active_record(u)]
     if func_name in ("count_farmers", "count_farmers_rpc"):
-        return len([u for u in IN_MEMORY_USERS if u.get("role") == "farmer"])
+        return len([u for u in IN_MEMORY_USERS if u.get("role") == "farmer" and is_active_record(u)])
     if func_name == "count_consumers":
-        return len([u for u in IN_MEMORY_USERS if u.get("role") == "consumer"])
+        return len([u for u in IN_MEMORY_USERS if u.get("role") == "consumer" and is_active_record(u)])
     if func_name == "get_avg_market_price":
-        return 2100.50
-        
+        active_prices = [float(c["price"]) for c in IN_MEMORY_TABLES.get("crops", []) if is_active_record(c) and isinstance(c.get("price"), (int, float)) and c["price"] > 0]
+        return round(sum(active_prices) / len(active_prices), 2) if active_prices else 0.0
+
     return []
+
+
+# --- Soft-Delete, Restore, Archival, Retention Policies & Audit Log Admin Endpoints ---
+
+def _require_admin(authorization: Optional[str] = Header(None)) -> dict:
+    user = require_token_user(authorization)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Administrator authorization required.")
+    return user
+
+
+class RetentionPolicyUpdateRequest(BaseModel):
+    inactivity_archive_days: Optional[int] = None
+    permanent_purge_days: Optional[int] = None
+    archive_statuses: Optional[List[str]] = None
+    auto_purge_enabled: Optional[bool] = None
+
+
+class ArchiveRunRequest(BaseModel):
+    table: Optional[str] = None
+    override_days: Optional[int] = None
+    dry_run: bool = True
+    reason: Optional[str] = "Scheduled inactivity archival"
+
+
+class PurgeRunRequest(BaseModel):
+    table: str
+    backup_id: Optional[str] = None
+    confirm_permanent_purge: bool = False
+    dry_run: bool = True
+    reason: Optional[str] = "Approved retention purge"
+
+
+class RestoreRecordRequest(BaseModel):
+    reason: Optional[str] = "Restored by administrator"
+
+
+def _get_table_mem_store(table: str) -> List[dict]:
+    if table == "profiles":
+        return IN_MEMORY_USERS
+    return IN_MEMORY_TABLES.get(table, [])
+
+
+async def _fetch_all_raw(table: str, query: Optional[dict] = None) -> List[dict]:
+    q = query or {}
+    if _db_mod.is_mongo_online:
+        try:
+            cur = db.get_collection(table).find(q, {"_id": 0, "password": 0})
+            rows = await cur.to_list(length=5000)
+            if rows is not None:
+                # Merge any in-memory-only records not yet synced? Only if Mongo returned empty
+                if rows or table not in IN_MEMORY_TABLES:
+                    return rows
+        except Exception as exc:
+            logger.warning(f"Mongo _fetch_all_raw fallback for {table}: {exc}")
+
+    rows = []
+    for r in _get_table_mem_store(table):
+        if all(str(r.get(k)) == str(v) for k, v in q.items() if k != "$and"):
+            rows.append({k: v for k, v in r.items() if k not in ("_id", "password")})
+    return rows
+
+
+@router.get("/api/admin/retention-policies")
+async def get_retention_policies(authorization: Optional[str] = Header(None)):
+    _require_admin(authorization)
+    return {"policies": RETENTION_POLICIES, "defaults": DEFAULT_RETENTION_POLICIES}
+
+
+@router.put("/api/admin/retention-policies/{table}")
+async def update_retention_policy(
+    table: str,
+    req: RetentionPolicyUpdateRequest,
+    authorization: Optional[str] = Header(None),
+):
+    admin = _require_admin(authorization)
+    if table not in RETENTION_POLICIES:
+        raise HTTPException(status_code=404, detail=f"No retention policy for collection '{table}'.")
+
+    policy = RETENTION_POLICIES[table]
+    if req.inactivity_archive_days is not None:
+        if req.inactivity_archive_days < 7:
+            raise HTTPException(status_code=400, detail="inactivity_archive_days must be at least 7.")
+        policy["inactivity_archive_days"] = int(req.inactivity_archive_days)
+    if req.permanent_purge_days is not None:
+        if policy.get("protected"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Collection '{table}' is protected historical data and cannot have automatic permanent purge enabled.",
+            )
+        if req.permanent_purge_days < int(policy["inactivity_archive_days"]):
+            raise HTTPException(
+                status_code=400,
+                detail="permanent_purge_days must be >= inactivity_archive_days.",
+            )
+        policy["permanent_purge_days"] = int(req.permanent_purge_days)
+    if req.archive_statuses is not None:
+        policy["archive_statuses"] = list(req.archive_statuses)
+    if req.auto_purge_enabled is not None:
+        if req.auto_purge_enabled and policy.get("protected"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot enable auto_purge on protected collection '{table}'.",
+            )
+        policy["auto_purge_enabled"] = bool(req.auto_purge_enabled)
+
+    if _db_mod.is_mongo_online:
+        try:
+            await db.get_collection("retention_policies").update_one(
+                {"table_name": table},
+                {"$set": {**policy, "table_name": table, "updated_at": utc_now_iso(), "updated_by": admin["sub"]}},
+                upsert=True,
+            )
+        except Exception as exc:
+            logger.warning(f"Failed to persist retention policy for {table}: {exc}")
+
+    await write_audit_log(
+        action="policy_update",
+        table=table,
+        record_id=table,
+        actor_id=admin["sub"],
+        actor_role="admin",
+        reason="Updated retention policy thresholds",
+        metadata=policy,
+        db=db,
+        is_mongo_online=_db_mod.is_mongo_online,
+    )
+    return {"table": table, "policy": policy}
+
+
+@router.get("/api/admin/deleted-records/{table}")
+async def list_deleted_records(table: str, authorization: Optional[str] = Header(None)):
+    _require_admin(authorization)
+    if table not in ALLOWED_TABLES:
+        raise HTTPException(status_code=400, detail=f"Collection '{table}' is not allowed.")
+    rows = await _fetch_all_raw(table, {"is_deleted": True})
+    return {"table": table, "count": len(rows), "records": rows}
+
+
+@router.post("/api/admin/records/{table}/{record_id}/restore")
+async def restore_soft_deleted_record(
+    table: str,
+    record_id: str,
+    req: Optional[RestoreRecordRequest] = None,
+    authorization: Optional[str] = Header(None),
+):
+    admin = _require_admin(authorization)
+    if table not in ALLOWED_TABLES:
+        raise HTTPException(status_code=400, detail=f"Collection '{table}' is not allowed.")
+
+    all_rows = await _fetch_all_raw(table)
+    target = next((r for r in all_rows if str(r.get("id")) == str(record_id) or str(r.get("booking_id")) == str(record_id)), None)
+    if not target:
+        raise HTTPException(status_code=404, detail=f"Record '{record_id}' not found in '{table}'.")
+    if not target.get("is_deleted"):
+        raise HTTPException(status_code=400, detail=f"Record '{record_id}' is not soft-deleted.")
+
+    # Duplicate-prevention check against currently active records
+    active_rows = [r for r in all_rows if is_active_record(r) and str(r.get("id")) != str(record_id)]
+    conflict = check_restore_conflict(table, target, active_rows)
+    if conflict:
+        raise HTTPException(status_code=409, detail=conflict)
+
+    restore_fields = build_restore_fields(actor_id=admin["sub"])
+    if _db_mod.is_mongo_online:
+        try:
+            await db.get_collection(table).update_many(
+                {"$or": [{"id": record_id}, {"booking_id": record_id}]},
+                {"$set": restore_fields},
+            )
+        except Exception as exc:
+            logger.warning(f"Mongo restore warning for {table}/{record_id}: {exc}")
+
+    for r in _get_table_mem_store(table):
+        if str(r.get("id")) == str(record_id) or str(r.get("booking_id")) == str(record_id):
+            r.update(restore_fields)
+
+    restored = {**target, **restore_fields}
+    await write_audit_log(
+        action="restore",
+        table=table,
+        record_id=record_id,
+        actor_id=admin["sub"],
+        actor_role="admin",
+        reason=(req.reason if req else "Restored by administrator"),
+        db=db,
+        is_mongo_online=_db_mod.is_mongo_online,
+    )
+    await manager.broadcast(table, "INSERT", restored)
+    try:
+        await cache_service.delete_namespace(table)
+    except Exception:
+        pass
+    return {"status": "restored", "table": table, "record_id": record_id, "record": restored}
+
+
+@router.get("/api/admin/inactive-candidates")
+async def scan_inactive_candidates(
+    table: Optional[str] = None,
+    override_days: Optional[int] = None,
+    authorization: Optional[str] = Header(None),
+):
+    _require_admin(authorization)
+    tables_to_scan = [table] if table else list(RETENTION_POLICIES.keys())
+    report: Dict[str, Any] = {}
+    for t in tables_to_scan:
+        if t not in ALLOWED_TABLES:
+            continue
+        rows = await _fetch_all_raw(t)
+        eligible = []
+        for r in rows:
+            ok, why = is_record_inactive_for_archive(t, r, override_days=override_days)
+            if ok:
+                eligible.append({
+                    "id": r.get("id") or r.get("booking_id"),
+                    "status": r.get("status") or r.get("production_status"),
+                    "reason": why,
+                    "created_at": r.get("created_at"),
+                    "updated_at": r.get("updated_at"),
+                    "deleted_at": r.get("deleted_at"),
+                })
+        report[t] = {
+            "protected": bool(RETENTION_POLICIES.get(t, {}).get("protected", True)),
+            "inactivity_archive_days": override_days or RETENTION_POLICIES.get(t, {}).get("inactivity_archive_days"),
+            "eligible_count": len(eligible),
+            "candidates": eligible[:100],
+        }
+    return {"dry_run": True, "scanned_at": utc_now_iso(), "report": report}
+
+
+@router.post("/api/admin/archive/run")
+async def run_archival(req: ArchiveRunRequest, authorization: Optional[str] = Header(None)):
+    admin = _require_admin(authorization)
+    tables = [req.table] if req.table else list(RETENTION_POLICIES.keys())
+    summary: Dict[str, Any] = {}
+
+    for t in tables:
+        if t not in ALLOWED_TABLES:
+            raise HTTPException(status_code=400, detail=f"Collection '{t}' is not permitted.")
+        rows = await _fetch_all_raw(t)
+        to_archive = [
+            (r, why) for r in rows
+            for ok, why in [is_record_inactive_for_archive(t, r, override_days=req.override_days)]
+            if ok
+        ]
+        if req.dry_run or not to_archive:
+            summary[t] = {"dry_run": req.dry_run, "eligible_count": len(to_archive), "archived_count": 0}
+            continue
+
+        backup_info = await create_backup_snapshot(
+            table=t,
+            records=[r for r, _ in to_archive],
+            actor_id=admin["sub"],
+            reason=f"Pre-archive snapshot: {req.reason}",
+            db=db,
+            is_mongo_online=_db_mod.is_mongo_online,
+        )
+        now = utc_now_iso()
+        archived_count = 0
+        for rec, why in to_archive:
+            rec_id = str(rec.get("id") or rec.get("booking_id") or "")
+            archive_doc = {
+                "id": f"arch-{uuid.uuid4().hex[:10]}",
+                "source_collection": t,
+                "source_record_id": rec_id,
+                "payload": rec,
+                "archive_reason": f"{req.reason} ({why})",
+                "archived_by": admin["sub"],
+                "archived_at": now,
+                "backup_id": backup_info["backup_id"],
+            }
+            ARCHIVED_RECORDS.insert(0, archive_doc)
+            if _db_mod.is_mongo_online:
+                try:
+                    await db.get_collection("archived_records").insert_one(dict(archive_doc))
+                    await db.get_collection(t).update_one(
+                        {"id": rec_id},
+                        {"$set": {"is_archived": True, "archived_at": now, "updated_at": now}},
+                    )
+                except Exception as exc:
+                    logger.warning(f"Archive write error for {t}/{rec_id}: {exc}")
+            for m in _get_table_mem_store(t):
+                if str(m.get("id")) == rec_id or str(m.get("booking_id")) == rec_id:
+                    m["is_archived"] = True
+                    m["archived_at"] = now
+                    m["updated_at"] = now
+            await write_audit_log(
+                action="archive",
+                table=t,
+                record_id=rec_id,
+                actor_id=admin["sub"],
+                actor_role="admin",
+                reason=archive_doc["archive_reason"],
+                backup_id=backup_info["backup_id"],
+                db=db,
+                is_mongo_online=_db_mod.is_mongo_online,
+            )
+            archived_count += 1
+
+        try:
+            await cache_service.delete_namespace(t)
+        except Exception:
+            pass
+        summary[t] = {
+            "dry_run": False,
+            "eligible_count": len(to_archive),
+            "archived_count": archived_count,
+            "backup_id": backup_info["backup_id"],
+        }
+
+    return {"executed_at": utc_now_iso(), "dry_run": req.dry_run, "summary": summary}
+
+
+@router.post("/api/admin/purge/run")
+async def run_controlled_purge(req: PurgeRunRequest, authorization: Optional[str] = Header(None)):
+    """
+    Controlled permanent purge ONLY for non-protected operational log collections
+    that have already been archived AND backed up with a verified backup_id.
+    Never executes automatically or on protected financial/booking/farmer/crop history.
+    """
+    admin = _require_admin(authorization)
+    if req.table not in RETENTION_POLICIES:
+        raise HTTPException(status_code=404, detail=f"Unknown collection '{req.table}'.")
+    policy = RETENTION_POLICIES[req.table]
+    if policy.get("protected"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Collection '{req.table}' contains protected historical records and cannot be permanently purged.",
+        )
+
+    purge_days = policy.get("permanent_purge_days")
+    if not purge_days:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Collection '{req.table}' does not have a permanent_purge_days policy configured.",
+        )
+
+    rows = await _fetch_all_raw(req.table, {"is_archived": True})
+    from datetime import timedelta, timezone
+    cutoff = datetime.now(timezone.utc) - timedelta(days=int(purge_days))
+    eligible = []
+    for r in rows:
+        arch_dt_str = r.get("archived_at") or r.get("deleted_at") or r.get("created_at")
+        try:
+            arch_dt = datetime.fromisoformat(str(arch_dt_str).replace("Z", "+00:00"))
+            if arch_dt.tzinfo is None:
+                arch_dt = arch_dt.replace(tzinfo=timezone.utc)
+            if arch_dt <= cutoff:
+                eligible.append(r)
+        except Exception:
+            continue
+
+    if req.dry_run or not req.confirm_permanent_purge:
+        return {
+            "dry_run": True,
+            "table": req.table,
+            "eligible_count": len(eligible),
+            "purged_count": 0,
+            "note": "Permanent purge requires dry_run=false, confirm_permanent_purge=true, and a verified backup_id.",
+        }
+
+    if not req.backup_id or req.backup_id not in ARCHIVE_BACKUPS:
+        raise HTTPException(
+            status_code=400,
+            detail="A verified pre-purge backup_id is required before permanent deletion is permitted.",
+        )
+
+    purged_ids = [str(r.get("id")) for r in eligible if r.get("id")]
+    if purged_ids:
+        if _db_mod.is_mongo_online:
+            try:
+                await db.get_collection(req.table).delete_many({"id": {"$in": purged_ids}, "is_archived": True})
+            except Exception as exc:
+                logger.warning(f"Purge delete warning for {req.table}: {exc}")
+        if req.table in IN_MEMORY_TABLES:
+            IN_MEMORY_TABLES[req.table] = [
+                r for r in IN_MEMORY_TABLES[req.table] if str(r.get("id")) not in purged_ids
+            ]
+        for pid in purged_ids:
+            await write_audit_log(
+                action="purge",
+                table=req.table,
+                record_id=pid,
+                actor_id=admin["sub"],
+                actor_role="admin",
+                reason=req.reason or "Approved retention purge",
+                backup_id=req.backup_id,
+                db=db,
+                is_mongo_online=_db_mod.is_mongo_online,
+            )
+
+    return {
+        "dry_run": False,
+        "table": req.table,
+        "backup_id": req.backup_id,
+        "purged_count": len(purged_ids),
+    }
+
+
+@router.get("/api/admin/audit-logs")
+async def get_audit_logs(
+    table: Optional[str] = None,
+    limit: int = 100,
+    authorization: Optional[str] = Header(None),
+):
+    _require_admin(authorization)
+    safe_limit = max(1, min(500, limit))
+    if _db_mod.is_mongo_online:
+        try:
+            q = {"collection": table} if table else {}
+            cur = db.get_collection("deletion_audit_logs").find(q, {"_id": 0}).sort("created_at", -1).limit(safe_limit)
+            rows = await cur.to_list(length=safe_limit)
+            if rows:
+                return {"count": len(rows), "logs": rows}
+        except Exception:
+            pass
+    filtered = [l for l in AUDIT_LOGS if not table or l.get("collection") == table][:safe_limit]
+    return {"count": len(filtered), "logs": filtered}
+
 
 # --- Generic REST Endpoints for Supabase Mocking ---
 
@@ -1222,10 +1665,16 @@ async def get_records(table: str, request: Request):
         raise HTTPException(status_code=400, detail=f"Access to collection '{table}' is not permitted.")
 
     query_params = dict(request.query_params)
+    auth_user = extract_token_user(request.headers.get("Authorization"))
+    include_deleted = (
+        query_params.get("include_deleted", "").lower() == "true"
+        and auth_user is not None
+        and auth_user.get("role") == "admin"
+    )
 
-    # 1. Check cache for public read collections
+    # 1. Check cache for public read collections (never cache include_deleted admin reads)
     cache_key = None
-    if table in CACHABLE_TABLES:
+    if table in CACHABLE_TABLES and not include_deleted:
         param_str = "_".join(f"{k}:{v}" for k, v in sorted(query_params.items())) or "all"
         cache_key = f"{table}:{param_str}"
         cached = await cache_service.get(table, cache_key)
@@ -1238,43 +1687,77 @@ async def get_records(table: str, request: Request):
         # Never leak passwords through profiles API!
         projection["password"] = 0
 
-    if is_mongo_online:
+    # Strict owner scoping when authenticated on private collections
+    private_scoped_user_id = None
+    if auth_user and auth_user.get("role") in ("farmer", "consumer") and table in ("orders", "notifications", "drone_bookings"):
+        private_scoped_user_id = auth_user.get("sub")
+
+    mongo_succeeded = False
+    if _db_mod.is_mongo_online:
         try:
             collection = db.get_collection(table)
-            filter_query = {}
+            base_filter: Dict[str, Any] = {}
             for k, v in query_params.items():
-                if k not in ("select", "order", "limit"):
+                if k not in ("select", "order", "limit", "include_deleted"):
                     if k in ("consumer_id", "customer_id"):
-                        filter_query["$or"] = [{"consumer_id": v}, {"customer_id": v}]
+                        base_filter["$or"] = [{"consumer_id": v}, {"customer_id": v}]
                     elif "," in v:
-                        filter_query[k] = {"$in": v.split(",")}
+                        base_filter[k] = {"$in": v.split(",")}
                     else:
-                        filter_query[k] = v
+                        base_filter[k] = v
 
+            if private_scoped_user_id:
+                if table == "notifications":
+                    base_filter["user_id"] = private_scoped_user_id
+                elif table == "drone_bookings" and auth_user.get("role") == "farmer":
+                    base_filter["farmer_id"] = private_scoped_user_id
+                elif table == "orders":
+                    owner_clause = (
+                        {"farmer_id": private_scoped_user_id}
+                        if auth_user.get("role") == "farmer"
+                        else {"$or": [{"consumer_id": private_scoped_user_id}, {"customer_id": private_scoped_user_id}]}
+                    )
+                    base_filter = {"$and": [base_filter, owner_clause]} if base_filter else owner_clause
+
+            filter_query = base_filter if include_deleted else not_deleted_mongo_filter(base_filter)
             cursor = collection.find(filter_query, projection)
-            
+
             if "order" in query_params:
                 cursor = cursor.sort(query_params["order"], -1)
-                
+
             if "limit" in query_params:
                 try:
                     limit = int(query_params["limit"])
                     cursor = cursor.limit(limit)
-                except:
+                except Exception:
                     pass
 
             results = await cursor.to_list(length=1000)
+            mongo_succeeded = True
         except Exception as e:
             mark_mongo_offline()
             print(f"MongoDB get_records fallback for table {table}: {e}")
 
-    if not results and table in IN_MEMORY_TABLES:
+    # Only fall back to in-memory seed tables when MongoDB is offline/failed (never return deleted records or leak across users)
+    if not mongo_succeeded and not results and table in IN_MEMORY_TABLES:
         mem_records = IN_MEMORY_TABLES.get(table, [])
         filtered = []
         for r in mem_records:
+            if not include_deleted and not is_active_record(r):
+                continue
+            if private_scoped_user_id:
+                if table == "notifications" and str(r.get("user_id")) != str(private_scoped_user_id):
+                    continue
+                if table == "drone_bookings" and auth_user.get("role") == "farmer" and str(r.get("farmer_id")) != str(private_scoped_user_id):
+                    continue
+                if table == "orders":
+                    if auth_user.get("role") == "farmer" and str(r.get("farmer_id")) != str(private_scoped_user_id):
+                        continue
+                    if auth_user.get("role") == "consumer" and str(r.get("consumer_id")) != str(private_scoped_user_id) and str(r.get("customer_id")) != str(private_scoped_user_id):
+                        continue
             match = True
             for k, v in query_params.items():
-                if k not in ("select", "order", "limit"):
+                if k not in ("select", "order", "limit", "include_deleted"):
                     if k in ("consumer_id", "customer_id"):
                         if str(r.get("consumer_id")) != str(v) and str(r.get("customer_id")) != str(v):
                             match = False
@@ -1311,6 +1794,9 @@ async def create_record(table: str, request: Request):
         data["id"] = str(uuid.uuid4())
         
     data["created_at"] = datetime.utcnow().isoformat()
+    data.setdefault("updated_at", data["created_at"])
+    data.setdefault("is_deleted", False)
+    data.setdefault("is_archived", False)
     
     # Normalize consumer_id and customer_id
     if "consumer_id" in data and "customer_id" not in data:
@@ -1333,7 +1819,7 @@ async def create_record(table: str, request: Request):
         data["remaining_quantity"] = remaining
         data["progress_pct"] = progress
 
-    if is_mongo_online:
+    if _db_mod.is_mongo_online:
         try:
             collection = db.get_collection(table)
             await collection.insert_one(dict(data))
@@ -1367,7 +1853,7 @@ async def create_record(table: str, request: Request):
             "is_bulk": True,
             "created_at": data["created_at"]
         }
-        if is_mongo_online:
+        if _db_mod.is_mongo_online:
             try:
                 await db.get_collection("bulk_orders").update_one({"id": bulk_record["id"]}, {"$set": bulk_record}, upsert=True)
             except Exception:
@@ -1401,7 +1887,7 @@ async def create_record(table: str, request: Request):
             "region": data.get("region", "Andhra Pradesh"),
             "created_at": data["created_at"]
         }
-        if is_mongo_online:
+        if _db_mod.is_mongo_online:
             try:
                 await db.get_collection("orders").update_one({"id": order_record["id"]}, {"$set": order_record}, upsert=True)
             except Exception:
@@ -1431,7 +1917,7 @@ async def create_record(table: str, request: Request):
                     elif bo.get("status") == "open":
                         bo["status"] = "in_progress"
 
-                    if is_mongo_online:
+                    if _db_mod.is_mongo_online:
                         try:
                             await db.get_collection("bulk_orders").update_one(
                                 {"id": bo["id"]},
@@ -1509,7 +1995,7 @@ async def update_record(table: str, request: Request):
             current_target = None
             if table == "bulk_orders":
                 # Find current record to obtain base values
-                if is_mongo_online:
+                if _db_mod.is_mongo_online:
                     try:
                         current_target = await db.get_collection("bulk_orders").find_one(query_params, {"_id": 0})
                     except Exception:
@@ -1538,11 +2024,12 @@ async def update_record(table: str, request: Request):
                     data["status"] = "in_progress"
 
     if query_params:
+        data.setdefault("updated_at", datetime.utcnow().isoformat())
         target_id = query_params.get("id")
 
         target_crop = None
         if table == "crops":
-            if is_mongo_online:
+            if _db_mod.is_mongo_online:
                 try:
                     target_crop = await db.get_collection("crops").find_one(query_params, {"_id": 0})
                 except Exception:
@@ -1552,7 +2039,7 @@ async def update_record(table: str, request: Request):
 
         target_bulk = None
         if table == "bulk_orders":
-            if is_mongo_online:
+            if _db_mod.is_mongo_online:
                 try:
                     target_bulk = await db.get_collection("bulk_orders").find_one(query_params, {"_id": 0})
                 except Exception:
@@ -1565,7 +2052,7 @@ async def update_record(table: str, request: Request):
             new_status = data["status"]
             # Look up order details
             target_order = None
-            if is_mongo_online:
+            if _db_mod.is_mongo_online:
                 try:
                     target_order = await db.get_collection("orders").find_one(query_params, {"_id": 0})
                 except Exception:
@@ -1591,7 +2078,7 @@ async def update_record(table: str, request: Request):
                     }
                     if new_status in ("accepted", "packed", "delivered"):
                         crop_update["yield_status"] = new_status
-                    if is_mongo_online:
+                    if _db_mod.is_mongo_online:
                         try:
                             await db.get_collection("crops").update_many(crop_filter, {"$set": crop_update})
                         except Exception:
@@ -1615,25 +2102,31 @@ async def update_record(table: str, request: Request):
             elif st == "packed" and "packed_time" not in data:
                 data["packed_time"] = now_fmt
 
-        if is_mongo_online:
+        if _db_mod.is_mongo_online:
             try:
                 collection = db.get_collection(table)
-                update_res = await collection.update_many(query_params, {"$set": data})
+                active_query = not_deleted_mongo_filter(query_params)
+                update_res = await collection.update_many(active_query, {"$set": data})
                 
                 # If document was not yet in MongoDB (e.g. from in-memory seeds), persist the full record!
                 if update_res.matched_count == 0:
-                    mem_match = next((r for r in IN_MEMORY_TABLES.get(table, []) if all(str(r.get(k)) == str(v) for k, v in query_params.items())), None)
+                    mem_match = next((r for r in IN_MEMORY_TABLES.get(table, []) if is_active_record(r) and all(str(r.get(k)) == str(v) for k, v in query_params.items())), None)
                     if mem_match:
                         merged = dict(mem_match)
                         merged.update(data)
                         await collection.insert_one(dict(merged))
                     elif target_id:
+                        existing_deleted = await collection.find_one({**query_params, "is_deleted": True}, {"_id": 0})
+                        if existing_deleted:
+                            raise HTTPException(status_code=409, detail="Cannot update a soft-deleted record. Restore it first.")
                         merged = dict(query_params)
                         merged.update(data)
                         merged.setdefault("created_at", datetime.utcnow().isoformat())
+                        merged.setdefault("is_deleted", False)
+                        merged.setdefault("is_archived", False)
                         await collection.insert_one(dict(merged))
 
-                cursor = collection.find(query_params, {"_id": 0})
+                cursor = collection.find(active_query, {"_id": 0})
                 results = await cursor.to_list(length=100)
                 
                 # Cross-table synchronization for status & quantity updates on bulk orders
@@ -1679,6 +2172,10 @@ async def update_record(table: str, request: Request):
                         merged_info.update(data)
                         asyncio.create_task(dispatch_bulk_order_lifecycle_email(merged_info, data["status"]))
 
+                    try:
+                        await cache_service.delete_namespace(table)
+                    except Exception:
+                        pass
                     return results
             except HTTPException:
                 raise
@@ -1688,6 +2185,8 @@ async def update_record(table: str, request: Request):
 
         updated_items = []
         for r in IN_MEMORY_TABLES.get(table, []):
+            if not is_active_record(r):
+                continue
             match = True
             for k, v in query_params.items():
                 if str(r.get(k)) != str(v):
@@ -1744,31 +2243,67 @@ async def update_record(table: str, request: Request):
             merged_info.update(data)
             asyncio.create_task(dispatch_bulk_order_lifecycle_email(merged_info, data["status"]))
 
+        try:
+            await cache_service.delete_namespace(table)
+        except Exception:
+            pass
         return updated_items
     return []
 
 @router.delete("/api/{table}")
 async def delete_record(table: str, request: Request):
+    """
+    Soft-deletes matching records instead of physically destroying data.
+    Preserves historical records, referential integrity, and writes an audit trail.
+    """
     if table not in ALLOWED_TABLES:
         raise HTTPException(status_code=400, detail=f"Access to collection '{table}' is not permitted.")
     if table == "profiles":
         raise HTTPException(status_code=403, detail="Direct deletion of user profiles is prohibited.")
 
     query_params = dict(request.query_params)
+    reason = query_params.pop("reason", "Soft deleted via API")
+    auth_user = extract_token_user(request.headers.get("Authorization"))
+    actor_id = (auth_user or {}).get("sub") or "system"
+    actor_role = (auth_user or {}).get("role") or "system"
+
+    affected_ids: List[str] = []
     if query_params:
-        try:
-            collection = db.get_collection(table)
-            await collection.delete_many(query_params)
-        except Exception as e:
-            print(f"MongoDB delete_record fallback for table {table}: {e}")
+        sd_fields = build_soft_delete_fields(actor_id=actor_id, reason=reason)
+        if _db_mod.is_mongo_online:
+            try:
+                collection = db.get_collection(table)
+                existing_cur = collection.find(not_deleted_mongo_filter(query_params), {"id": 1, "booking_id": 1, "_id": 0})
+                existing_docs = await existing_cur.to_list(length=500)
+                affected_ids.extend([str(d.get("id") or d.get("booking_id")) for d in existing_docs if d.get("id") or d.get("booking_id")])
+                await collection.update_many(not_deleted_mongo_filter(query_params), {"$set": sd_fields})
+            except Exception as e:
+                print(f"MongoDB soft_delete fallback for table {table}: {e}")
 
-        IN_MEMORY_TABLES[table] = [
-            r for r in IN_MEMORY_TABLES[table]
-            if not all(str(r.get(k)) == str(v) for k, v in query_params.items())
-        ]
+        for r in IN_MEMORY_TABLES.get(table, []):
+            if not is_active_record(r):
+                continue
+            if all(str(r.get(k)) == str(v) for k, v in query_params.items()):
+                r.update(sd_fields)
+                rid = str(r.get("id") or r.get("booking_id") or "")
+                if rid and rid not in affected_ids:
+                    affected_ids.append(rid)
+
+        for rid in (affected_ids or [str(query_params.get("id") or "query")]):
+            await write_audit_log(
+                action="soft_delete",
+                table=table,
+                record_id=rid,
+                actor_id=actor_id,
+                actor_role=actor_role,
+                reason=sd_fields["deleted_reason"],
+                metadata={"query": query_params},
+                db=db,
+                is_mongo_online=_db_mod.is_mongo_online,
+            )
 
         try:
-            await manager.broadcast(table, "DELETE", query_params)
+            await manager.broadcast(table, "DELETE", {**query_params, "soft_deleted": True, "deleted_at": sd_fields["deleted_at"]})
         except Exception:
             pass
 
@@ -1777,5 +2312,12 @@ async def delete_record(table: str, request: Request):
         except Exception:
             pass
 
-    return {"status": "deleted"}
+        return {
+            "status": "soft_deleted",
+            "deleted_count": len(affected_ids),
+            "deleted_ids": affected_ids,
+            "deleted_at": sd_fields["deleted_at"],
+        }
+
+    return {"status": "soft_deleted", "deleted_count": 0}
 

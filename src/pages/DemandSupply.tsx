@@ -116,8 +116,10 @@ const DemandSupply = () => {
     setLoading(true);
     try {
       // 1. Fetch crops from backend
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
       try {
-        const cropRes = await fetch(`${API_BASE}/crops`);
+        const cropRes = await fetch(`${API_BASE}/crops`, { headers: authHeaders });
         if (cropRes.ok) {
           const cropsData = await cropRes.json();
           if (Array.isArray(cropsData)) {
@@ -155,12 +157,6 @@ const DemandSupply = () => {
         regionMap[r].totalOrders += 1;
       });
 
-      if (Object.keys(regionMap).length === 0) {
-        regionMap["Andhra Pradesh"] = { count: 5, totalYield: 12000, totalOrders: 14 };
-        regionMap["Maharashtra"] = { count: 3, totalYield: 8500, totalOrders: 9 };
-        regionMap["Punjab"] = { count: 4, totalYield: 15000, totalOrders: 18 };
-      }
-
       const regionList: RegionDemand[] = Object.entries(regionMap).map(([name, data]) => {
         const demandRatio = data.totalOrders / Math.max(data.count, 1);
         return {
@@ -173,31 +169,23 @@ const DemandSupply = () => {
       });
       setRegions(regionList);
 
-      // Build buyers
-      let buyerList: FarmerBuyer[] = farmerList
+      // Build buyers strictly from live farmer profiles & details (never invent mock buyers)
+      const buyerList: FarmerBuyer[] = farmerList
         .filter((f: any) => detailsMap.has(f.id))
         .map((f: any) => {
           const d = detailsMap.get(f.id) as any;
           return {
             name: f.full_name || "Agri Purchaser",
             region: f.region || "India",
-            crop: d.primary_crop || "Organic Produce",
-            price: d.expected_price || 60,
-            yield: d.total_yield || 5000,
+            crop: d.primary_crop || "Produce",
+            price: d.expected_price || 0,
+            yield: d.total_yield || 0,
           };
         })
         .sort((a: FarmerBuyer, b: FarmerBuyer) => b.yield - a.yield);
-
-      if (buyerList.length === 0) {
-        buyerList = [
-          { name: "AP Agro Procurement Co.", region: "Andhra Pradesh", crop: "Sona Masoori Rice", price: 60, yield: 10000 },
-          { name: "Maha Harvest Exports", region: "Maharashtra", crop: "Organic Cotton Bales", price: 120, yield: 8000 },
-          { name: "North India Grains Corp", region: "Punjab", crop: "Sharbati Wheat", price: 45, yield: 15000 }
-        ];
-      }
       setBuyers(buyerList);
 
-      // Fetch Market Demands and Farmer Commitments
+      // Fetch Market Demands and Farmer Commitments (strictly live rows)
       const { data: demandsData } = await supabase.from("bulk_orders").select("*");
       const { data: commitmentsData } = await supabase.from("farmer_commitments").select("*");
 
@@ -205,58 +193,32 @@ const DemandSupply = () => {
       const commitmentsList = Array.isArray(commitmentsData) ? commitmentsData : [];
 
       const demandsFormatted: MarketDemand[] = bulkList.map((b: any) => {
-        const orderId = b.id || b.bulk_order_id || "bulk-901";
+        const orderId = b.id || b.bulk_order_id;
         let relCommitments = commitmentsList.filter(
           (c: any) => c.demand_id === orderId || c.bulk_order_id === orderId || (b.bulk_order_id && c.demand_id === b.bulk_order_id)
         );
 
-        const totalReq = Number(b.quantity_required || b.total_quantity || 1000);
+        const totalReq = Number(b.quantity_required || b.total_quantity || 0);
         const baselineFulfilled = Number(b.total_committed ?? b.fulfilled_quantity ?? 0);
-
-        if (relCommitments.length === 0 && baselineFulfilled > 0) {
-          relCommitments = [
-            {
-              id: `baseline-${orderId}`,
-              farmer_id: b.farmer_id || "farmer-demo-1",
-              committed_quantity: baselineFulfilled,
-            }
-          ];
-        }
 
         return {
           id: orderId,
           bulk_order_id: orderId,
-          crop_name: b.crop_name || "Organic Produce",
+          crop_name: b.crop_name || "Produce",
           total_quantity: totalReq,
           fulfilled_quantity: baselineFulfilled,
           total_committed: baselineFulfilled,
-          region: b.region || "Andhra Pradesh",
-          demand_status: b.status || "active",
-          created_at: b.created_at || new Date().toISOString(),
+          region: b.region || "Unspecified",
+          demand_status: b.status || "open",
+          created_at: b.created_at || "",
           bulk_orders: {
             unit: b.unit || "kg",
-            expected_delivery_start: b.expected_delivery_start || "2026-03-01",
-            expected_delivery_end: b.expected_delivery_end || "2026-03-15"
+            expected_delivery_start: b.expected_delivery_start || undefined,
+            expected_delivery_end: b.expected_delivery_end || undefined
           },
           farmer_commitments: relCommitments
         };
       });
-
-      if (demandsFormatted.length === 0) {
-        demandsFormatted.push({
-          id: "bulk-901",
-          bulk_order_id: "bulk-901",
-          crop_name: "Organic Sona Masoori Rice",
-          total_quantity: 1000,
-          fulfilled_quantity: 250,
-          total_committed: 250,
-          region: "Andhra Pradesh",
-          demand_status: "open",
-          created_at: new Date().toISOString(),
-          bulk_orders: { unit: "kg", expected_delivery_start: "2026-03-01", expected_delivery_end: "2026-03-15" },
-          farmer_commitments: [{ id: "commit-init-1", farmer_id: "farmer-demo-1", committed_quantity: 250 }]
-        });
-      }
 
       setMarketDemands(demandsFormatted);
     } catch (err) {
@@ -383,6 +345,10 @@ const DemandSupply = () => {
 
   const handlePublishProduction = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      toast.error("Please sign in to publish a production batch");
+      return;
+    }
     if (!newCropName || !newExpectedQty || !newPrice) {
       toast.error("Please fill in all required fields");
       return;
@@ -401,6 +367,7 @@ const DemandSupply = () => {
 
     setPublishing(true);
     try {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
       const payload = {
         name: newCropName,
         crop_name: newCropName,
@@ -417,21 +384,24 @@ const DemandSupply = () => {
         expected_price: priceVal,
         production_status: newStatus,
         status: newStatus,
-        farmer_id: user?.id || "farmer-demo-1",
-        farmer_name: user?.full_name || "Ramesh Kumar",
-        farmer_email: user?.email || "239x1a3253@gprec.ac.in",
+        farmer_id: user.id,
+        farmer_name: user.full_name || "Farmer",
+        farmer_email: user.email || "",
         is_bulk_available: true
       };
 
       const res = await fetch(`${API_BASE}/crops`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(payload)
       });
 
       if (!res.ok) throw new Error(`Status ${res.status}`);
 
-      toast.success(`Production batch for ${newCropName} (${expQty} ${newUnit}) published! Automated notification emails sent to interested buyers.`);
+      toast.success(`Production batch for ${newCropName} (${expQty} ${newUnit}) published!`);
       setShowPublishModal(false);
       setNewCropName("");
       setNewCropVariety("");
@@ -455,9 +425,13 @@ const DemandSupply = () => {
 
     setUpdatingCropQty(true);
     try {
-      const res = await fetch(`${API_BASE}/crops?id=${editingCrop.id}`, {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const res = await fetch(`${API_BASE}/crops?id=${encodeURIComponent(editingCrop.id)}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           available_quantity: val,
           quantity: val
@@ -466,7 +440,7 @@ const DemandSupply = () => {
 
       if (!res.ok) throw new Error(`Status ${res.status}`);
 
-      toast.success(`Available quantity for ${editingCrop.name} updated to ${val} ${editingCrop.unit || "kg"}! Milestone emails dispatched.`);
+      toast.success(`Available quantity for ${editingCrop.name} updated to ${val} ${editingCrop.unit || "kg"}!`);
       setEditingCrop(null);
       setEditQty("");
       fetchData();
@@ -479,9 +453,13 @@ const DemandSupply = () => {
 
   const handleMarkHarvestReady = async (crop: any) => {
     try {
-      const res = await fetch(`${API_BASE}/crops?id=${crop.id}`, {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const res = await fetch(`${API_BASE}/crops?id=${encodeURIComponent(crop.id)}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           production_status: "harvest_ready",
           status: "harvest_ready"
@@ -490,7 +468,7 @@ const DemandSupply = () => {
 
       if (!res.ok) throw new Error(`Status ${res.status}`);
 
-      toast.success(`🎉 ${crop.name} marked as HARVEST READY! Automated notification emails sent to buyers and logistics team.`);
+      toast.success(`${crop.name} marked as HARVEST READY!`);
       fetchData();
     } catch (e: any) {
       toast.error(e.message || "Failed to update status");
@@ -553,7 +531,7 @@ const DemandSupply = () => {
         <div className="space-y-4">
           <div className="flex justify-between items-center text-xs text-muted-foreground">
             <span>Your published production batches available for consumer bulk ordering</span>
-            <span>Automated real-time buyer notifications enabled ⚡</span>
+            <span>Real-time buyer notifications active</span>
           </div>
 
           {myCrops.length === 0 ? (

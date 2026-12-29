@@ -12,9 +12,8 @@ const FeatureCard = ({ icon: Icon, title, description, delay }: { icon: any, tit
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, delay }}
         whileHover={{ y: -5 }}
-        className="bg-card p-6 rounded-2xl border border-border/50 shadow-sm hover:shadow-md transition-all relative overflow-hidden group"
+        className="bg-card p-6 rounded-2xl border border-border shadow-sm hover:shadow-md transition-all"
     >
-        <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-3xl -mr-16 -mt-16 transition-all group-hover:bg-primary/10"></div>
         <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center text-primary mb-4">
             <Icon className="w-6 h-6" />
         </div>

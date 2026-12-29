@@ -77,6 +77,7 @@ const UnifiedProfile = () => {
             landArea: formData.total_land_area || "",
             soilType: formData.soil_type || "",
             irrigationType: formData.irrigation_type || "",
+            totalYield: formData.total_yield ?? user?.total_yield ?? null,
             availableActions: ["edit_profile", "update_location", "update_primary_crops"],
         });
     }, [loading, role, formData]);

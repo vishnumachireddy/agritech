@@ -62,19 +62,7 @@ const Traceability = () => {
       try {
         const { data } = await supabase.from("orders").select("id, crop_name, farmer_id, status, created_at");
 
-        let fetchedOrders = Array.isArray(data) ? data : [];
-
-        if (fetchedOrders.length === 0) {
-          fetchedOrders = [
-            {
-              id: "order-501",
-              crop_name: "Organic Sona Masoori Rice",
-              farmer_id: "farmer-demo-1",
-              status: "delivered",
-              created_at: "2026-02-20T10:00:00Z"
-            }
-          ];
-        }
+        const fetchedOrders = Array.isArray(data) ? data : [];
 
         const { data: profiles } = await supabase.rpc("get_public_farmer_profiles");
         const profileList = Array.isArray(profiles) ? profiles : [];
@@ -109,24 +97,10 @@ const Traceability = () => {
           .eq("order_id", selectedOrder)
           .maybeSingle();
 
-        let trace = data as TraceData | null;
-        if (!trace) {
-          trace = {
-            id: "trace-701",
-            crop_name: "Organic Sona Masoori Rice",
-            sowing_date: "2025-11-01",
-            harvest_date: "2026-02-10",
-            packaging_date: "2026-02-12",
-            farm_location: "Kurnool, Andhra Pradesh",
-            soil_type: "Black Alluvial",
-            fertilizer_used: "Organic Compost & Neem Cake",
-            pesticide_used: "Biopesticides Only",
-            certification_type: "Organic"
-          };
-        }
+        const trace = (data as TraceData | null) || null;
         setTraceData(trace);
 
-        // Fetch farmer details for the order
+        // Fetch farmer details for the order (never invent fake organic certifications or coords)
         const order = orders.find((o) => o.id === selectedOrder);
         let fd: FarmerDetail | null = null;
         if (order) {
@@ -136,16 +110,7 @@ const Traceability = () => {
             .eq("user_id", order.farmer_id)
             .maybeSingle();
 
-          fd = farmerData as FarmerDetail | null;
-        }
-
-        if (!fd) {
-          fd = {
-            latitude: 15.7747,
-            longitude: 78.0557,
-            farming_type: "Organic",
-            primary_crop: "Rice"
-          };
+          fd = (farmerData as FarmerDetail | null) || null;
         }
         setFarmerDetail(fd);
       } catch (err) {
@@ -237,7 +202,7 @@ const Traceability = () => {
               )}
 
               {/* Timeline */}
-              {traceData && (
+              {traceData ? (
                 <Card>
                   <CardHeader><CardTitle className="text-base">Farm-to-Table Timeline</CardTitle></CardHeader>
                   <CardContent>
@@ -262,6 +227,12 @@ const Traceability = () => {
                         );
                       })}
                     </div>
+                  </CardContent>
+                </Card>
+              ) : (
+                <Card>
+                  <CardContent className="py-6 text-center text-sm text-muted-foreground">
+                    Traceability details have not been published yet for this order.
                   </CardContent>
                 </Card>
               )}

@@ -12,12 +12,8 @@ const Dashboard = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [farmerRegion, setFarmerRegion] = useState("Your Region");
   const [loading, setLoading] = useState(true);
-  const [schemes, setSchemes] = useState([
-    { name: "PM KISAN", desc: "₹6,000/yr income support for landholding farmers." },
-    { name: "PM Fasal Bima", desc: "Crop insurance against non-preventable natural risks." },
-    { name: "Rythu Bharosa", desc: "Financial assistance & input subsidy for farmers." },
-    { name: "Soil Health Card", desc: "Test soil health and get nutrient recommendations." },
-  ]);
+  const [schemes, setSchemes] = useState<{ name: string; title?: string; desc: string }[]>([]);
+  const [schemesError, setSchemesError] = useState(false);
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -26,34 +22,66 @@ const Dashboard = () => {
         return;
       }
 
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
       try {
         if (user.region) setFarmerRegion(user.region);
         else if (user.user_metadata?.region) setFarmerRegion(user.user_metadata.region);
 
-        let cropCount = user.primary_crop ? 1 : 1;
+        let cropCount = user.primary_crop ? 1 : 0;
         if (user.secondary_crop && user.secondary_crop !== "none") cropCount += 1;
 
         let activeOrdersCount = 0;
         let pendingCount = 0;
         let totalRev = 0;
 
-        try {
-          const res = await fetch(`${API_BASE}/orders?farmer_id=${user.id}`);
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data)) {
-              setOrders(data);
-              activeOrdersCount = data.filter((o: any) => o.status !== "delivered" && o.status !== "rejected").length;
-              pendingCount = data.filter((o: any) => o.status === "pending").length;
-              totalRev = data.filter((o: any) => o.status === "delivered").reduce((sum: number, o: any) => sum + Number(o.total_price || 0), 0);
-            }
+        const fetchWithTimeout = async (url: string, opts: RequestInit, ms = 5000) => {
+          const controller = new AbortController();
+          const tid = setTimeout(() => controller.abort(), ms);
+          try {
+            return await fetch(url, { ...opts, signal: controller.signal });
+          } finally {
+            clearTimeout(tid);
           }
-        } catch (err) {
-          console.error("FastAPI orders fetch error:", err);
+        };
+
+        const [ordersResult, schemesResult] = await Promise.allSettled([
+          fetchWithTimeout(`${API_BASE}/orders?farmer_id=${encodeURIComponent(user.id)}`, { headers }),
+          fetchWithTimeout(`${API_BASE}/government_schemes?limit=4`, { headers }),
+        ]);
+
+        if (ordersResult.status === "fulfilled" && ordersResult.value.ok) {
+          const data = await ordersResult.value.json();
+          if (Array.isArray(data)) {
+            setOrders(data);
+            activeOrdersCount = data.filter((o: any) => o.status !== "delivered" && o.status !== "rejected" && o.status !== "cancelled").length;
+            pendingCount = data.filter((o: any) => o.status === "pending").length;
+            totalRev = data.filter((o: any) => o.status === "delivered").reduce((sum: number, o: any) => sum + Number(o.total_price || 0), 0);
+          }
+        } else if (ordersResult.status === "rejected") {
+          console.error("FastAPI orders fetch error:", ordersResult.reason);
+        }
+
+        // Load real government schemes from backend (never invent hardcoded fallback)
+        if (schemesResult.status === "fulfilled" && schemesResult.value.ok) {
+          const scData = await schemesResult.value.json();
+          if (Array.isArray(scData)) {
+            setSchemes(
+              scData.slice(0, 4).map((s: any) => ({
+                name: s.title || s.name || "Scheme",
+                title: s.title || s.name || "Scheme",
+                desc: s.description || "",
+              }))
+            );
+            setSchemesError(false);
+          }
+        } else {
+          setSchemesError(true);
         }
 
         const waterMap: Record<string, string> = { High: "3,200L", Medium: "2,450L", Low: "1,100L" };
-        const waterLabel = waterMap[user.water_availability || "Medium"] || "2,450L";
+        const waterLabel = user.water_availability ? waterMap[user.water_availability] || "Not set" : "Not set";
 
         setStats({
           totalCrops: cropCount,
@@ -70,11 +98,13 @@ const Dashboard = () => {
     };
     fetchStats();
 
-    // Realtime subscription for orders
+    // Realtime subscription for orders & schemes
     const channel = supabase
       .channel("dashboard-orders")
       .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: `farmer_id=eq.${user?.id}` }, () => {
-        console.log("Orders changed, refetching dashboard stats");
+        fetchStats();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "government_schemes" }, () => {
         fetchStats();
       })
       .subscribe();
@@ -86,10 +116,17 @@ const Dashboard = () => {
     if (!loading) {
       contextService.setScreenData("dashboard", {
         ...stats,
+        pending: stats.alerts,
+        farmerRegion,
+        primaryCrop: user?.primary_crop || user?.primary_crops || null,
+        secondaryCrop: user?.secondary_crop || null,
+        expectedYield: user?.total_yield ?? null,
+        schemes,
         recentOrders: orders.slice(0, 5),
+        availableActions: ["open_crop_scanner", "check_orders", "check_weather", "view_schemes"],
       });
     }
-  }, [loading, stats, orders]);
+  }, [loading, stats, orders, farmerRegion, schemes, user]);
 
   const statCards = [
     { label: "Total Crops", value: loading ? "..." : String(stats.totalCrops), sub: "Your registered crops", icon: Sprout, color: "text-primary" },
@@ -102,17 +139,26 @@ const Dashboard = () => {
     <div className="space-y-6 animate-fade-in">
       {/* Hero */}
       <div className="agri-gradient rounded-2xl p-5 sm:p-6 md:p-8 text-primary-foreground">
-        <span className="inline-block px-3 py-1 bg-primary-foreground/20 rounded-full text-xs font-semibold tracking-wider uppercase mb-3">
-          Community Intelligence Hub
-        </span>
-        <h1 className="text-2xl sm:text-3xl font-display font-bold mb-2">Welcome{user?.full_name ? `, ${user.full_name}` : ""} to AgriAssist</h1>
-        <p className="text-primary-foreground/80 max-w-lg text-sm sm:text-base">
-          Your smart farming companion. Monitor crop health, get AI-powered insights,
-          and optimize your farm's productivity.
+        <p className="text-xs font-medium text-primary-foreground/80 mb-2">
+          Farm Overview
         </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-primary-foreground/70">District Regional Insights:</span>
-          <span className="font-display font-bold text-base sm:text-lg">{farmerRegion}</span>
+        <h1 className="text-2xl sm:text-3xl font-display font-semibold mb-2 tracking-tight">
+          {user?.full_name ? `${user.full_name}'s Farm` : "Farmer Dashboard"}
+        </h1>
+        <p className="text-primary-foreground/85 max-w-lg text-sm sm:text-base">
+          Monitor active crops, incoming buyer orders, expected yield, and live government schemes.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+          <div className="flex items-center gap-2">
+            <span className="text-primary-foreground/75">Region:</span>
+            <span className="font-semibold">{farmerRegion}</span>
+          </div>
+          {user?.total_yield ? (
+            <div className="flex items-center gap-2">
+              <span className="text-primary-foreground/75">Expected yield:</span>
+              <span className="font-semibold tabular-nums">{Number(user.total_yield).toLocaleString("en-IN")} kg</span>
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -140,12 +186,20 @@ const Dashboard = () => {
           </div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {schemes.map((s) => (
-            <div key={s.name} className="p-3 rounded-lg border border-border hover:border-primary/30 transition-colors">
-              <p className="font-semibold text-sm text-foreground">{s.name}</p>
-              <p className="text-xs text-muted-foreground mt-1">{s.desc}</p>
-            </div>
-          ))}
+          {schemes.length > 0 ? (
+            schemes.map((s) => (
+              <div key={s.name} className="p-3 rounded-lg border border-border hover:border-primary/30 transition-colors">
+                <p className="font-semibold text-sm text-foreground">{s.name}</p>
+                <p className="text-xs text-muted-foreground mt-1">{s.desc}</p>
+              </div>
+            ))
+          ) : (
+            <p className="text-xs text-muted-foreground col-span-full py-2">
+              {schemesError
+                ? "Could not retrieve live government schemes right now."
+                : "No active government schemes found."}
+            </p>
+          )}
         </div>
         <button className="mt-4 flex items-center gap-2 text-primary text-sm font-medium hover:underline">
           View All <ArrowRight className="w-4 h-4" />
@@ -158,10 +212,10 @@ const Dashboard = () => {
         <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h3 className="font-display font-bold uppercase tracking-wide text-base">Farmer Decision Score™</h3>
-              <p className="text-sm text-muted-foreground">Status: <span className="text-primary font-semibold">{stats.alerts === 0 ? "EXCELLENT" : "NEEDS ATTENTION"}</span></p>
-              <span className="inline-flex items-center gap-1 mt-2 px-2 py-1 bg-accent text-primary text-xs font-medium rounded-full">
-                📈 Based on real-time data
+              <h3 className="font-display font-semibold text-base">Order Readiness Score</h3>
+              <p className="text-sm text-muted-foreground mt-0.5">Status: <span className="text-primary font-medium">{stats.alerts === 0 ? "Up to date" : "Needs attention"}</span></p>
+              <span className="inline-flex items-center gap-1 mt-2 text-xs text-muted-foreground">
+                Calculated from your live orders
               </span>
             </div>
             <div className="flex items-center gap-3">
@@ -196,17 +250,17 @@ const Dashboard = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h3 className="font-display font-bold uppercase tracking-wide text-sm sm:text-base">Decision Trace Engine™</h3>
+            <h3 className="font-display font-semibold text-base">Farm Decision Summary</h3>
             <span className="px-2 py-1 bg-accent text-primary text-xs font-medium rounded-full">Season Analysis</span>
           </div>
           <div className="flex flex-wrap gap-6 sm:gap-8 mb-4">
             <div>
-              <p className="text-[10px] uppercase text-muted-foreground tracking-wider">Regret Score™</p>
-              <p className="font-display font-bold text-xl">{stats.alerts > 0 ? stats.alerts * 5 : 15} <span className="text-sm text-muted-foreground font-normal">/ 100</span></p>
+              <p className="text-xs text-muted-foreground">Pending Load Index</p>
+              <p className="font-display font-bold text-xl">{stats.alerts > 0 ? Math.min(100, stats.alerts * 15) : 0} <span className="text-sm text-muted-foreground font-normal">/ 100</span></p>
             </div>
             <div>
-              <p className="text-[10px] uppercase text-muted-foreground tracking-wider">Tone</p>
-              <p className="text-sm font-medium text-foreground">"Learning together"</p>
+              <p className="text-xs text-muted-foreground">Operational Status</p>
+              <p className="text-sm font-medium text-foreground">{stats.alerts > 0 ? `${stats.alerts} order(s) awaiting review` : "All orders handled"}</p>
             </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

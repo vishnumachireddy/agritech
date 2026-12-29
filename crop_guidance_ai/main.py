@@ -113,7 +113,8 @@ from api_routes import router as api_router, manager
 from edge_routes import weather_router, run_proactive_weather_daemon
 from spray_routes import spray_router
 from cache_service import cache_service
-from database import ensure_database_indexes, is_mongo_online
+import database as _db_mod
+from database import ensure_database_indexes
 
 app.include_router(weather_router)
 app.include_router(spray_router)
@@ -194,10 +195,10 @@ async def shutdown_event():
 @app.get("/health")
 @app.get("/healthz")
 async def health_check():
-    mongo_status = "healthy" if is_mongo_online else "degraded"
+    mongo_status = "healthy" if _db_mod.is_mongo_online else "degraded"
     redis_status = "healthy" if cache_service.is_connected else "passthrough"
     groq_status = "available" if groq_client else "unavailable"
-    overall = "healthy" if is_mongo_online else "degraded"
+    overall = "healthy" if _db_mod.is_mongo_online else "degraded"
     return {
         "status": overall,
         "service": "agrosmart-ai-backend",
@@ -273,13 +274,66 @@ class RecommendInput(BaseModel):
 
 @app.post("/api/crop-guidance/recommend")
 async def recommend_crop(data: RecommendInput):
-    recommended_crop = "Cotton"
-    confidence = 0.85
+    recommended_crop = None
+    confidence = None
+    data_source = "unavailable"
+
+    # 1. Try trained scikit-learn model if present
     if "crop_model.pkl" in models:
-        pass
-    else:
-        if data.rainfall > 100:
-            recommended_crop = "Rice"
+        try:
+            clf = models["crop_model.pkl"]
+            feat_df = pd.DataFrame([{
+                "N": data.nitrogen,
+                "P": data.phosphorus,
+                "K": data.potassium,
+                "temperature": data.temperature,
+                "humidity": data.humidity,
+                "ph": data.ph,
+                "rainfall": data.rainfall,
+            }])
+            pred = clf.predict(feat_df)[0]
+            if "encoders.pkl" in models and isinstance(models["encoders.pkl"], dict) and "label" in models["encoders.pkl"]:
+                recommended_crop = str(models["encoders.pkl"]["label"].inverse_transform([pred])[0])
+            else:
+                recommended_crop = str(pred)
+            if hasattr(clf, "predict_proba"):
+                confidence = round(float(np.max(clf.predict_proba(feat_df)[0])), 2)
+            else:
+                confidence = 0.85
+            data_source = "ml_model"
+        except Exception as exc:
+            logger.warning(f"crop_model.pkl prediction failed, falling back to dataset k-NN: {exc}")
+
+    # 2. Data-driven weighted k-NN on real CSV dataset (zero hardcoded crop guesses)
+    if not recommended_crop and "crop_recommendation_dataset.csv" in datasets:
+        df = datasets["crop_recommendation_dataset.csv"]
+        cols = ["N", "P", "K", "temperature", "humidity", "ph", "rainfall"]
+        if all(c in df.columns for c in cols) and "label" in df.columns and len(df) > 0:
+            mat = df[cols].astype(float)
+            stds = mat.std().replace(0, 1.0)
+            query_vec = np.array([
+                data.nitrogen, data.phosphorus, data.potassium,
+                data.temperature, data.humidity, data.ph, data.rainfall,
+            ], dtype=float)
+            norm_diff = ((mat.values - query_vec) / stds.values)
+            dists = np.sqrt(np.sum(norm_diff ** 2, axis=1))
+            k = min(15, len(df))
+            top_idx = np.argsort(dists)[:k]
+            weights = 1.0 / (dists[top_idx] + 1e-6)
+            score_by_label = {}
+            for w, idx in zip(weights, top_idx):
+                lbl = str(df.iloc[idx]["label"])
+                score_by_label[lbl] = score_by_label.get(lbl, 0.0) + float(w)
+            recommended_crop, best_score = max(score_by_label.items(), key=lambda kv: kv[1])
+            total_w = sum(score_by_label.values()) or 1.0
+            confidence = round(best_score / total_w, 2)
+            data_source = "dataset_knn"
+
+    if not recommended_crop:
+        raise HTTPException(
+            status_code=503,
+            detail="Crop recommendation model and dataset are unavailable. Cannot generate a grounded prediction."
+        )
 
     explanation = await generate_ai_explanation(
         recommended_crop,
@@ -287,15 +341,18 @@ async def recommend_crop(data: RecommendInput):
             "soil_type": data.soil_type,
             "NPK": f"{data.nitrogen}, {data.phosphorus}, {data.potassium}",
             "pH": data.ph,
+            "temperature": f"{data.temperature}C",
+            "humidity": f"{data.humidity}%",
             "rainfall": f"{data.rainfall}mm",
-            "season": data.season
+            "season": data.season,
         }
     )
 
     return {
         "recommended_crop": recommended_crop,
         "confidence_score": confidence,
-        "ai_explanation": explanation
+        "data_source": data_source,
+        "ai_explanation": explanation,
     }
 
 # 2) POST /api/crop-guidance/soil-analysis
@@ -306,19 +363,71 @@ class SoilAnalysisInput(BaseModel):
 
 @app.post("/api/crop-guidance/soil-analysis")
 async def soil_analysis(data: SoilAnalysisInput):
-    n = 45.0
-    p = 20.0
-    k = 30.0
-    ph = 6.5
-    if "soil_npk_model.pkl" in models and "ph_model.pkl" in models:
-        pass
-    
+    n = p = k = ph = None
+    data_source = "unavailable"
+
+    if "soil_npk_dataset.csv" in datasets:
+        df = datasets["soil_npk_dataset.csv"]
+        subset = df[df["soil_type"].str.lower() == data.soil_type.strip().lower()] if "soil_type" in df.columns else df
+        region_sub = subset[subset["region"].str.lower().isin([data.region.strip().lower()])] if "region" in subset.columns else pd.DataFrame()
+        if len(region_sub) > 0:
+            subset = region_sub
+        if len(subset) == 0:
+            subset = df
+        if len(subset) > 0 and all(c in subset.columns for c in ("N", "P", "K")):
+            # Weight by rainfall proximity
+            if "rainfall" in subset.columns:
+                r_dist = np.abs(subset["rainfall"].astype(float) - float(data.rainfall))
+                nearest = subset.iloc[np.argsort(r_dist.values)[:min(20, len(subset))]]
+            else:
+                nearest = subset
+            n = round(float(nearest["N"].astype(float).mean()), 1)
+            p = round(float(nearest["P"].astype(float).mean()), 1)
+            k = round(float(nearest["K"].astype(float).mean()), 1)
+            data_source = "dataset_stats"
+
+    if "ph_dataset.csv" in datasets:
+        ph_df = datasets["ph_dataset.csv"]
+        sub_ph = ph_df[ph_df["soil_type"].str.lower() == data.soil_type.strip().lower()] if "soil_type" in ph_df.columns else ph_df
+        if len(sub_ph) == 0:
+            sub_ph = ph_df
+        if len(sub_ph) > 0 and "ph" in sub_ph.columns:
+            if "rainfall" in sub_ph.columns:
+                r_dist = np.abs(sub_ph["rainfall"].astype(float) - float(data.rainfall))
+                nearest_ph = sub_ph.iloc[np.argsort(r_dist.values)[:min(20, len(sub_ph))]]
+            else:
+                nearest_ph = sub_ph
+            ph = round(float(nearest_ph["ph"].astype(float).mean()), 2)
+
+    if n is None or p is None or k is None or ph is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Soil NPK/pH datasets are unavailable. Cannot compute a grounded soil estimate."
+        )
+
+    n_gap = max(0, round(60 - n, 1))
+    p_gap = max(0, round(35 - p, 1))
+    k_gap = max(0, round(35 - k, 1))
+    notes = []
+    if n_gap > 5:
+        notes.append(f"Nitrogen appears below target (~{n_gap} units short); consider split Urea or vermicompost.")
+    if p_gap > 5:
+        notes.append(f"Phosphorus appears below target (~{p_gap} units short); consider basal SSP/DAP.")
+    if k_gap > 5:
+        notes.append(f"Potassium appears below target (~{k_gap} units short); consider MOP or wood ash compost.")
+    if ph < 6.0:
+        notes.append("Soil trends acidic; consider agricultural lime based on lab test.")
+    elif ph > 7.8:
+        notes.append("Soil trends alkaline; consider gypsum and organic matter.")
+    rec_text = " ".join(notes) if notes else "Estimated NPK and pH are within balanced ranges. Confirm with a lab Soil Health Card test before heavy application."
+
     return {
         "predicted_nitrogen": n,
         "predicted_phosphorus": p,
         "predicted_potassium": k,
         "predicted_ph": ph,
-        "fertilizer_recommendation": f"Add Urea to boost N by {100-n}% and Organic compost."
+        "data_source": data_source,
+        "fertilizer_recommendation": rec_text,
     }
 
 # 3) POST /api/crop-guidance/profit-estimation
@@ -328,16 +437,38 @@ class ProfitEstimationInput(BaseModel):
 
 @app.post("/api/crop-guidance/profit-estimation")
 async def profit_estimation(data: ProfitEstimationInput):
-    revenue = 50000 * data.land_size
-    cost = 20000 * data.land_size
-    if "profit_model.pkl" in models:
-        pass
-        
+    if data.land_size <= 0:
+        raise HTTPException(status_code=400, detail="Land size must be greater than zero.")
+    if "crop_profit_dataset.csv" not in datasets:
+        raise HTTPException(status_code=503, detail="Crop profit dataset is unavailable.")
+
+    df = datasets["crop_profit_dataset.csv"]
+    crop_key = data.crop_name.strip().lower()
+    sub = df[df["crop_name"].astype(str).str.lower().str.contains(crop_key, na=False)]
+    matched_exact = len(sub) > 0
+    if not matched_exact:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No historical profit records found for crop '{data.crop_name}'."
+        )
+
+    valid = sub[sub["land_size"].astype(float) > 0]
+    rev_per_acre = float((valid["revenue"].astype(float) / valid["land_size"].astype(float)).mean())
+    cost_per_acre = float((valid["cost"].astype(float) / valid["land_size"].astype(float)).mean())
+    revenue = round(rev_per_acre * data.land_size, 2)
+    cost = round(cost_per_acre * data.land_size, 2)
+    net_profit = round(revenue - cost, 2)
+
     return {
         "expected_revenue": revenue,
         "estimated_cost": cost,
-        "net_profit": revenue - cost,
-        "strategic_tip": f"Optimize irrigation to lower your {cost} estimated cost."
+        "net_profit": net_profit,
+        "sample_count": int(len(valid)),
+        "data_source": "dataset_stats",
+        "strategic_tip": (
+            f"Based on {len(valid)} historical records for {data.crop_name} "
+            f"(avg cost ₹{cost_per_acre:,.0f}/acre, avg revenue ₹{rev_per_acre:,.0f}/acre)."
+        ),
     }
 
 # 4) POST /api/crop-guidance/market-strategy
@@ -348,16 +479,48 @@ class MarketStrategyInput(BaseModel):
 
 @app.post("/api/crop-guidance/market-strategy")
 async def market_strategy(data: MarketStrategyInput):
-    rec = "store" if data.storage_capacity_months > 2 else "sell_now"
-    future_price = data.current_price * 1.15
-    if "future_price_model.pkl" in models:
-        pass
-        
+    if data.current_price <= 0:
+        raise HTTPException(status_code=400, detail="Current price must be positive.")
+    if "historical_price_dataset.csv" not in datasets:
+        raise HTTPException(status_code=503, detail="Historical price dataset is unavailable.")
+
+    df = datasets["historical_price_dataset.csv"]
+    crop_key = data.crop_name.strip().lower()
+    sub = df[df["crop_name"].astype(str).str.lower().str.contains(crop_key, na=False)]
+    if len(sub) == 0:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No historical price trend records found for crop '{data.crop_name}'."
+        )
+
+    monthly_avg = sub.groupby("month")["price"].mean()
+    cur_month = datetime.utcnow().month
+    cur_avg = float(monthly_avg.get(cur_month, sub["price"].astype(float).mean())) or 1.0
+    horizon = max(1, min(6, int(data.storage_capacity_months)))
+    best_month_offset = 0
+    best_ratio = 1.0
+    for offset in range(1, horizon + 1):
+        m = ((cur_month - 1 + offset) % 12) + 1
+        m_avg = float(monthly_avg.get(m, cur_avg))
+        ratio = m_avg / cur_avg
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best_month_offset = offset
+
+    future_price = round(float(data.current_price * best_ratio), 2)
+    rec = "store" if best_month_offset > 0 and best_ratio > 1.03 else "sell_now"
+    delta = round(future_price - data.current_price, 2)
+
     return {
         "recommendation": rec,
         "future_price_prediction": future_price,
-        "months_recommended": max(1, data.storage_capacity_months - 1),
-        "reasoning": f"Prices are historically expected to rise by {future_price - data.current_price:.2f} over the next few months."
+        "months_recommended": best_month_offset if rec == "store" else 0,
+        "sample_count": int(len(sub)),
+        "data_source": "dataset_seasonality",
+        "reasoning": (
+            f"Historical seasonal data ({len(sub)} rows for {data.crop_name}) shows "
+            f"{'an expected gain of ₹' + f'{delta:.2f}' + f' over ~{best_month_offset} month(s).' if rec == 'store' else 'no strong seasonal upside within your storage window.'}"
+        ),
     }
 
 # 5) POST /api/crop-guidance/chat
@@ -433,60 +596,15 @@ class CropAiEngine:
 
 @app.post("/api/crop-guidance/scan")
 async def scan_crop(data: ScanInput):
-    img_array, quality = ImageProcessor.process_image(data.image)
-    detected_crop, crop_conf, disease, disease_conf, severity, severity_pct = CropAiEngine.predict(img_array)
-
-    system_prompt = "You are a senior agricultural plant pathologist AI. Assist farmers with disease recovery plans."
-    if disease == "Healthy":
-        prompt = f"The {detected_crop} is healthy. Give 3 preventive tips and nutrient optimization advice for this crop. Provide response in EXACT JSON format: {{'advisory': '...', 'prevention': [...], 'nutrients': '...'}}"
-    else:
-        prompt = f"""Generate a production-grade management strategy for {disease} in {detected_crop} with {severity} severity.
-        Provide structured data in EXACT JSON format:
-        {{
-            "symptoms": ["..."],
-            "causes": ["..."],
-            "treatment_plan": {{
-                "chemical_solution": "...",
-                "organic_solution": "...",
-                "fertilizer_advice": "...",
-                "irrigation_adjustment": "..."
-            }},
-            "prevention_tips": ["..."],
-            "expected_yield_impact": "...% yield reduction",
-            "market_impact": "...",
-            "recovery_timeline": "..."
-        }}"""
-
-    ai_json_str = await ask_groq(prompt, system_prompt)
-    
-    try:
-        start = ai_json_str.find('{')
-        end = ai_json_str.rfind('}') + 1
-        ai_data = json.loads(ai_json_str[start:end])
-    except Exception:
-        ai_data = {
-            "symptoms": ["Visible spots or lesions on leaves"],
-            "causes": ["High humidity and fungal spores"],
-            "treatment_plan": {
-                "chemical_solution": "Apply Copper-based fungicide",
-                "organic_solution": "Neem oil spray",
-                "fertilizer_advice": "Boost Potassium",
-                "irrigation_adjustment": "Avoid overhead watering"
-            },
-            "prevention_tips": ["Crop rotation", "Clean seeds"],
-            "expected_yield_impact": "10-20% reduction",
-            "market_impact": "Lower grade quality",
-            "recovery_timeline": "7-14 days"
-        }
-
+    # Never fabricate random disease diagnoses! Delegate to the real Vision AI endpoint.
+    from edge_routes import crop_disease_scan, CropDiseaseRequest
+    result = await crop_disease_scan(CropDiseaseRequest(imageBase64=data.image, cropType="Auto-Detect Crop"))
     return {
-        "crop_name": detected_crop,
-        "crop_confidence": crop_conf,
-        "disease_name": disease,
-        "disease_confidence": disease_conf,
-        "severity": severity,
-        "severity_pct": severity_pct,
-        "advisory": ai_data
+        "crop_name": "Detected from image",
+        "disease_name": result.get("disease"),
+        "disease_confidence": (result.get("confidence", 0) / 100.0) if isinstance(result.get("confidence"), (int, float)) else None,
+        "severity": result.get("severity"),
+        "advisory": result,
     }
 
 @app.get("/api/test-groq")

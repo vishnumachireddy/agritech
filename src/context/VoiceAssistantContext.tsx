@@ -4,7 +4,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { speechRecognitionService, RecognitionState } from "@/services/voice/SpeechRecognitionService";
+import { speechRecognitionService, RecognitionState, VoiceInputMode } from "@/services/voice/SpeechRecognitionService";
 import { speechSynthesisService } from "@/services/voice/SpeechSynthesisService";
 import { intentResolver, ResolvedIntent } from "@/services/voice/IntentResolver";
 import { actionRegistry, PendingAction, VoiceCardType } from "@/services/voice/ActionRegistry";
@@ -57,6 +57,11 @@ export interface VoiceAssistantContextType {
   error: string | null;
   screenCaptureSupported: boolean;
   screenCaptureState: ScreenCaptureState;
+  voiceInputMode: VoiceInputMode;
+  whisperAvailable: boolean;
+  continuousMode: boolean;
+  setVoiceInputMode: (mode: VoiceInputMode) => void;
+  toggleContinuousMode: () => void;
   startListening: () => void;
   stopListening: () => void;
   sendText: (text: string) => Promise<void>;
@@ -101,11 +106,32 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [screenCaptureSupported, setScreenCaptureSupported] = useState(false);
+  const [whisperAvailable, setWhisperAvailable] = useState(false);
+  const [voiceInputMode, setVoiceInputModeState] = useState<VoiceInputMode>(() => {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem("agri-voice-input-mode");
+      if (saved === "auto" || saved === "en" || saved === "te") return saved;
+    }
+    return language;
+  });
+  const [continuousMode, setContinuousMode] = useState(false);
   const [screenCaptureState, setScreenCaptureState] = useState<ScreenCaptureState>({
     active: false,
     label: "",
     startedAt: null,
   });
+  const lastSubmittedRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
+  const continuousModeRef = useRef(continuousMode);
+  const voiceInputModeRef = useRef(voiceInputMode);
+  const isSpeakingRef = useRef(isSpeaking);
+  const isProcessingRef = useRef(isProcessing);
+  const isOpenRef = useRef(isOpen);
+  useEffect(() => { continuousModeRef.current = continuousMode; }, [continuousMode]);
+  useEffect(() => { voiceInputModeRef.current = voiceInputMode; }, [voiceInputMode]);
+  useEffect(() => { isSpeakingRef.current = isSpeaking; }, [isSpeaking]);
+  useEffect(() => { isProcessingRef.current = isProcessing; }, [isProcessing]);
+  useEffect(() => { isOpenRef.current = isOpen; }, [isOpen]);
+  const followUpTimerRef = useRef<any>(null);
   const [history, setHistory] = useState<MessageHistoryItem[]>(() => [
     {
       id: "msg_init",
@@ -128,8 +154,24 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     setIsSupported(speechRecognitionService.isSupported());
     setScreenCaptureSupported(screenCaptureService.isSupported());
     const unsub = screenCaptureService.subscribe((st) => setScreenCaptureState(st));
+
+    // Probe server Whisper availability once for accurate Telugu + mixed-language auto-detect STT
+    void actionRegistry.fetchVoiceCapabilities().then((caps) => {
+      speechRecognitionService.setWhisperAvailable(caps.whisper_available);
+      setWhisperAvailable(caps.whisper_available);
+      setIsSupported(speechRecognitionService.isSupported());
+    });
+
+    // Listen for live DB mutations across modules to prevent stale assistant context
+    const onDbChange = () => {
+      window.dispatchEvent(new CustomEvent("agrosmart_voice_context_sync"));
+    };
+    window.addEventListener("supabase_db_change", onDbChange);
+
     return () => {
       unsub();
+      window.removeEventListener("supabase_db_change", onDbChange);
+      clearTimeout(followUpTimerRef.current);
       screenCaptureService.stop();
     };
   }, []);
@@ -137,6 +179,13 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
   useEffect(() => {
     speechRecognitionService.setLanguage(language);
   }, [language]);
+
+  useEffect(() => {
+    speechRecognitionService.setInputMode(voiceInputMode);
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("agri-voice-input-mode", voiceInputMode);
+    }
+  }, [voiceInputMode]);
 
   useEffect(() => {
     speechSynthesisService.setCallbacks({
@@ -149,6 +198,19 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
       onEnd: () => {
         setIsSpeaking(false);
         setAssistantStatus((prev) => (prev === "speaking" ? "idle" : prev));
+        // Optional continuous follow-up listening with 650ms echo guard
+        if (continuousModeRef.current && isOpenRef.current && !isProcessingRef.current) {
+          clearTimeout(followUpTimerRef.current);
+          followUpTimerRef.current = setTimeout(() => {
+            if (continuousModeRef.current && isOpenRef.current && !isSpeakingRef.current && !isProcessingRef.current) {
+              const mode = voiceInputModeRef.current;
+              speechRecognitionService.start(
+                conversationState.languageLock || language,
+                mode
+              );
+            }
+          }, 650);
+        }
       },
       onError: () => {
         setIsSpeaking(false);
@@ -170,10 +232,13 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           setAssistantStatus("error");
         }
       },
-      onTranscript: (liveTranscript: string, isFinal: boolean) => {
+      onTranscript: (liveTranscript: string, isFinal: boolean, _alts?: string[], detectedLang?: "en" | "te") => {
         if (isFinal) {
           setTranscript(liveTranscript);
           setInterimTranscript("");
+          if (detectedLang && !conversationState.languageLock && voiceInputModeRef.current === "auto") {
+            conversationState.setLanguageLock(detectedLang);
+          }
           void processUserInputRef.current(liveTranscript);
         } else {
           setInterimTranscript(liveTranscript);
@@ -199,12 +264,23 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
 
   const processUserInput = useCallback(
     async (userInput: string) => {
-      if (!userInput.trim()) return;
+      const cleaned = userInput.trim();
+      if (!cleaned) return;
+
+      // Duplicate utterance guard (prevents accidental double submissions from STT or rapid taps)
+      const now = Date.now();
+      if (
+        cleaned.toLowerCase() === lastSubmittedRef.current.text &&
+        now - lastSubmittedRef.current.at < 1600
+      ) {
+        return;
+      }
+      lastSubmittedRef.current = { text: cleaned.toLowerCase(), at: now };
 
       const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       setHistory((prev) => [
         ...prev,
-        { id: "usr_" + Date.now(), role: "user", text: userInput, time: timeStr },
+        { id: "usr_" + Date.now(), role: "user", text: cleaned, time: timeStr },
       ]);
       setIsOpen(true);
       setError(null);
@@ -287,8 +363,10 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
         } else if (resolved.type === "control_repeat") {
           speechSynthesisService.repeatLast();
         } else if (resolved.type === "control_language" && resolved.executedData?.targetLanguage) {
-          setLanguage(resolved.executedData.targetLanguage);
-          speechSynthesisService.speak(spokenText, resolved.executedData.targetLanguage);
+          const nextLang = resolved.executedData.targetLanguage;
+          setLanguage(nextLang);
+          setVoiceInputModeState(nextLang);
+          speechSynthesisService.speak(spokenText, nextLang);
           setAssistantStatus("success");
         } else if (resolved.type === "ui_action") {
           if (resolved.pendingAction) {
@@ -401,15 +479,40 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
   }, [processUserInput]);
 
   const startListening = useCallback(() => {
+    clearTimeout(followUpTimerRef.current);
     setError(null);
     setTranscript("");
     setInterimTranscript("");
     speechSynthesisService.stop();
-    const success = speechRecognitionService.start(language);
+    const targetLang =
+      voiceInputMode === "te"
+        ? "te"
+        : voiceInputMode === "en"
+        ? "en"
+        : conversationState.languageLock || language;
+    const success = speechRecognitionService.start(targetLang, voiceInputMode);
     if (!success) {
       setIsOpen(true);
     }
-  }, [language]);
+  }, [language, voiceInputMode]);
+
+  const setVoiceInputMode = useCallback((mode: VoiceInputMode) => {
+    setVoiceInputModeState(mode);
+    speechRecognitionService.setInputMode(mode);
+    if (mode === "te" || mode === "en") {
+      conversationState.setLanguageLock(mode);
+    } else {
+      conversationState.setLanguageLock(null);
+    }
+  }, []);
+
+  const toggleContinuousMode = useCallback(() => {
+    setContinuousMode((prev) => {
+      const next = !prev;
+      if (!next) clearTimeout(followUpTimerRef.current);
+      return next;
+    });
+  }, []);
 
   const stopListening = useCallback(() => {
     speechRecognitionService.stop();
@@ -502,6 +605,11 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
         error,
         screenCaptureSupported,
         screenCaptureState,
+        voiceInputMode,
+        whisperAvailable,
+        continuousMode,
+        setVoiceInputMode,
+        toggleContinuousMode,
         startListening,
         stopListening,
         sendText,

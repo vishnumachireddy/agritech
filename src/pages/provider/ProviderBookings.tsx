@@ -45,7 +45,10 @@ const ProviderBookings = () => {
   const fetchProviderBookings = async () => {
     setApiError(null);
     try {
-      const res = await fetch(`${API_BASE}/drone-bookings`);
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const res = await fetch(`${API_BASE}/drone-bookings`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }

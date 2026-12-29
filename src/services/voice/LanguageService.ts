@@ -26,6 +26,8 @@ const TENGLISH_KEYWORDS = [
   "mokkajonna", "ullipaya", "mamidi", "arati", "pappu", "telugulo", "englishlo",
   "lo", "ki", "gurinchi", "kante", "taruvata", "prastutam", "mottham", "mottam",
   "enno", "enni", "entha", "evaru", "enduku", "ikkada", "akkada", "bagundi", "baagundi",
+  "tamata", "tomato", "digubadi", "anchana", "labham", "vyadhi", "chikitsa", "mandhu",
+  "lakshanalu", "status", "booking", "kotha", "vaata", "sarafara", "vivaralu", "daani", "dani", "deeni",
 ];
 
 // Strong English tokens so short English commands are not flagged uncertain
@@ -212,7 +214,7 @@ const CROP_SYNONYMS: Array<{ canonical: string; patterns: RegExp[] }> = [
   { canonical: "Rice", patterns: [/\b(rice|paddy|sona masoori|biyyam|vari|dhanyam)\b/i, /వరి|బియ్యం|ధాన్యం/] },
   { canonical: "Cotton", patterns: [/\b(cotton|patti)\b/i, /పత్తి/] },
   { canonical: "Wheat", patterns: [/\b(wheat|godhuma)\b/i, /గోధుమ/] },
-  { canonical: "Tomato", patterns: [/\b(tomato|tomatoes|tamota)\b/i, /టమోటా|టమాటా/] },
+  { canonical: "Tomato", patterns: [/\b(tomato|tomatoes|tamota|tamata|tamato)\b/i, /టమోటా|టమాటా|టమాటో/] },
   { canonical: "Chili", patterns: [/\b(chili|chilli|chillies|mirchi|red chili)\b/i, /మిర్చి|మిరప/] },
   { canonical: "Maize", patterns: [/\b(maize|corn|mokkajonna)\b/i, /మొక్కజొన్న/] },
   { canonical: "Sugarcane", patterns: [/\b(sugarcane|sugar cane|cheruku)\b/i, /చెరకు/] },
@@ -243,6 +245,14 @@ export function isConfirmUtterance(text: string): boolean {
   return (
     /\b(yes|confirm|proceed|okay|ok|do it|sure|accept|go ahead|submit|book it|avunu|avnu|sare|cheyyi|khararu)\b/.test(lower) ||
     /సరే|ఖరారు|అవును|ముందుకు సాగండి|ఓకే|సబ్మిట్/.test(text)
+  );
+}
+
+export function isFollowUpReference(text: string): boolean {
+  const lower = text.toLowerCase().trim();
+  return (
+    /\b(what about it|its price|its status|its treatment|its symptoms|more details|tell me more|that one|this one|explain more|and tomorrow|how about|daani|dani|deeni|mari)\b/i.test(lower) ||
+    /(దాని|దీని|అది|ఇది|మరి|వివరంగా|ఇంకా చెప్పు|దానికి|దీనికి)/.test(text)
   );
 }
 

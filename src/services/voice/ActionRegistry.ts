@@ -223,10 +223,34 @@ export class ActionRegistry {
     return { providers: list };
   }
 
+  public async fetchVoiceCapabilities(): Promise<{ llm_available: boolean; whisper_available: boolean }> {
+    try {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(`${API_BASE}/voice/capabilities`, { signal: controller.signal });
+      clearTimeout(tid);
+      if (res.ok) {
+        const d = await res.json();
+        return {
+          llm_available: Boolean(d?.llm_available),
+          whisper_available: Boolean(d?.whisper_available),
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { llm_available: false, whisper_available: false };
+  }
+
   /**
    * Read-only: Fetch live drone/spray bookings strictly scoped to the current user (or operator screen).
+   * Prefers screen context ONLY when the user is on a spray-booking route so stale data is never returned.
    */
-  public async fetchDroneBookingsData(userId?: string, role?: string): Promise<{
+  public async fetchDroneBookingsData(
+    userId?: string,
+    role?: string,
+    currentPath?: string
+  ): Promise<{
     bookings: any[];
     total: number;
     pending: number;
@@ -240,10 +264,17 @@ export class ActionRegistry {
     let list: any[] = [];
     let error: string | undefined;
 
-    const screenData =
-      contextService.getScreenData<any>("droneBookingHistory") ||
-      contextService.getScreenData<any>("droneBooking") ||
-      (role === "consumer" ? contextService.getScreenData<any>("providerBookings") : null);
+    const screenData = currentPath?.includes("/spray-booking/history")
+      ? contextService.getFreshScreenData<any>("droneBookingHistory", 5 * 60 * 1000)
+      : currentPath?.includes("/farmer/spray-booking")
+      ? contextService.getFreshScreenData<any>("droneBooking", 5 * 60 * 1000)
+      : currentPath?.includes("spray-bookings")
+      ? contextService.getFreshScreenData<any>("providerBookings", 5 * 60 * 1000)
+      : !currentPath
+      ? contextService.getScreenData<any>("droneBookingHistory") ||
+        contextService.getScreenData<any>("droneBooking") ||
+        (role === "consumer" ? contextService.getScreenData<any>("providerBookings") : null)
+      : null;
 
     if (screenData && Array.isArray(screenData.allRecords || screenData.bookings)) {
       list = screenData.allRecords || screenData.bookings;
@@ -310,15 +341,23 @@ export class ActionRegistry {
    */
   public async fetchCropPrice(
     cropName?: string,
-    opts?: { askAll?: boolean; askHighest?: boolean; askRejected?: boolean; askMsp?: boolean }
+    opts?: { askAll?: boolean; askHighest?: boolean; askRejected?: boolean; askMsp?: boolean; currentPath?: string }
   ): Promise<ActionResult> {
     let crops: any[] = [];
     let isFromScreen = false;
 
-    const screenMarket =
-      contextService.getScreenData<any>("agriMarket") ||
-      contextService.getScreenData<any>("marketplace") ||
-      contextService.getScreenData<any>("demandSupply");
+    const p = opts?.currentPath || "";
+    const screenMarket = p.startsWith("/consumer/marketplace")
+      ? contextService.getFreshScreenData<any>("marketplace", 5 * 60 * 1000)
+      : p.startsWith("/consumer/market")
+      ? contextService.getFreshScreenData<any>("agriMarket", 5 * 60 * 1000)
+      : p.startsWith("/farmer/demand-supply")
+      ? contextService.getFreshScreenData<any>("demandSupply", 5 * 60 * 1000)
+      : !p
+      ? contextService.getScreenData<any>("agriMarket") ||
+        contextService.getScreenData<any>("marketplace") ||
+        contextService.getScreenData<any>("demandSupply")
+      : null;
 
     if (screenMarket && Array.isArray(screenMarket.allRecords) && screenMarket.allRecords.length > 0) {
       crops = screenMarket.allRecords;
@@ -351,6 +390,28 @@ export class ActionRegistry {
           messageEn: "Live marketplace prices could not be retrieved right now. Please check your connection.",
           messageTe: "ప్రస్తుతం మార్కెట్ ధరలను పొందలేకపోయాను. దయచేసి ఇంటర్నెట్ కనెక్షన్ తనిఖీ చేయండి.",
         };
+      }
+    }
+
+    // Also pull live market_prices table if querying a specific crop (or MSP) not found in marketplace crops
+    if ((cropName || opts?.askMsp) && !isFromScreen) {
+      try {
+        const mpRes = await fetch(`${API_BASE}/market_prices`, { headers: this.getAuthHeaders() });
+        if (mpRes.ok) {
+          const mpData = await mpRes.json();
+          if (Array.isArray(mpData) && mpData.length > 0) {
+            const normalizedMp = mpData.map((m: any) => ({
+              ...m,
+              name: m.name || m.crop_name,
+              price: m.price ?? m.modal_price ?? m.price_per_kg,
+              unit: m.unit || "kg",
+              source: "market_prices",
+            }));
+            crops = [...crops, ...normalizedMp];
+          }
+        }
+      } catch {
+        // non-fatal, continue with crops list
       }
     }
 
@@ -503,7 +564,10 @@ export class ActionRegistry {
    * Read-only: Fetch ONLY the authenticated user's own orders.
    * STRICT PRIVACY: NEVER fall back to returning other users' orders if 0 match!
    */
-  public async fetchOrdersData(userId?: string): Promise<{
+  public async fetchOrdersData(
+    userId?: string,
+    opts?: { role?: string; currentPath?: string }
+  ): Promise<{
     orders: any[];
     total: number;
     active: number;
@@ -536,33 +600,53 @@ export class ActionRegistry {
       };
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
     let userOrders: any[] = [];
     let error: string | undefined;
 
-    try {
-      const headers = this.getAuthHeaders();
-      const res = await fetch(`${API_BASE}/orders`, { headers, signal: controller.signal });
-      clearTimeout(timeoutId);
+    // Prefer fresh live screen data when currently on an orders / tracking page
+    const p = opts?.currentPath || "";
+    const screenOrders = p.startsWith("/farmer/orders")
+      ? contextService.getFreshScreenData<any>("farmerOrders", 3 * 60 * 1000)
+      : p.startsWith("/consumer/orders/")
+      ? contextService.getFreshScreenData<any>("orderTracking", 3 * 60 * 1000)
+      : p.startsWith("/consumer/orders")
+      ? contextService.getFreshScreenData<any>("myOrders", 3 * 60 * 1000)
+      : null;
 
-      if (!res.ok) {
-        error = `HTTP ${res.status}`;
-      } else {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          // Strict owner scoping — never leak another user's records
-          userOrders = data.filter(
-            (o) =>
-              o.farmer_id === userId ||
-              o.consumer_id === userId ||
-              o.customer_id === userId
-          );
+    if (screenOrders && Array.isArray(screenOrders.allRecords) && screenOrders.allRecords.length > 0) {
+      userOrders = screenOrders.allRecords;
+    } else {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      try {
+        const headers = this.getAuthHeaders();
+        const roleQuery =
+          opts?.role === "farmer"
+            ? `?farmer_id=${encodeURIComponent(userId)}`
+            : opts?.role === "consumer"
+            ? `?consumer_id=${encodeURIComponent(userId)}`
+            : "";
+        const res = await fetch(`${API_BASE}/orders${roleQuery}`, { headers, signal: controller.signal });
+        clearTimeout(timeoutId);
+
+        if (!res.ok) {
+          error = `HTTP ${res.status}`;
+        } else {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            // Strict owner scoping — never leak another user's records
+            userOrders = data.filter(
+              (o) =>
+                o.farmer_id === userId ||
+                o.consumer_id === userId ||
+                o.customer_id === userId
+            );
+          }
         }
+      } catch (e: any) {
+        clearTimeout(timeoutId);
+        error = e?.message || "Network error";
       }
-    } catch (e: any) {
-      clearTimeout(timeoutId);
-      error = e?.message || "Network error";
     }
 
     const pendingList = userOrders.filter((o) => String(o.status || "").toLowerCase() === "pending");
@@ -661,11 +745,14 @@ export class ActionRegistry {
    * Read-only: Fetch live farmers directory
    */
   public async fetchFarmersDirectory(): Promise<ActionResult> {
-    const screenData = contextService.getScreenData<any>("farmersDirectory");
+    const screenData = contextService.getFreshScreenData<any>("farmersDirectory", 5 * 60 * 1000);
     let farmers: any[] = Array.isArray(screenData?.allRecords) ? screenData.allRecords : [];
     if (farmers.length === 0) {
       try {
-        const res = await fetch(`${API_BASE}/users?role=farmer`, { headers: this.getAuthHeaders() });
+        const res = await fetch(`${API_BASE}/rpc/get_public_farmer_profiles`, {
+          method: "POST",
+          headers: this.getAuthHeaders(),
+        });
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) {
@@ -710,11 +797,11 @@ export class ActionRegistry {
    * Read-only: Read government schemes from current screen context or live backend endpoint.
    */
   public async fetchGovtSchemes(): Promise<ActionResult> {
-    const screen = contextService.getScreenData<any>("govtSchemes");
+    const screen = contextService.getFreshScreenData<any>("govtSchemes", 10 * 60 * 1000);
     let schemes: any[] = Array.isArray(screen?.allRecords) ? screen.allRecords : [];
     if (schemes.length === 0) {
       try {
-        const res = await fetch(`${API_BASE}/govt_schemes`, { headers: this.getAuthHeaders() });
+        const res = await fetch(`${API_BASE}/government_schemes`, { headers: this.getAuthHeaders() });
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) schemes = data;
@@ -727,9 +814,9 @@ export class ActionRegistry {
       return {
         success: false,
         messageEn:
-          "Live government schemes data is not loaded yet. Please open the Govt Schemes page to view the full directory.",
+          "Live government schemes data could not be retrieved right now. Please open the Govt Schemes page to view the directory.",
         messageTe:
-          "ప్రభుత్వ పథకాల వివరాలు ఇంకా లోడ్ కాలేదు. పూర్తి జాబితా చూడటానికి ప్రభుత్వ పథకాలు పేజీని తెరవండి.",
+          "ప్రస్తుతం ప్రభుత్వ పథకాల వివరాలను పొందలేకపోయాను. పూర్తి జాబితా చూడటానికి ప్రభుత్వ పథకాలు పేజీని తెరవండి.",
       };
     }
     const listEn = schemes
@@ -746,43 +833,83 @@ export class ActionRegistry {
   }
 
   /**
-   * Read-only: Call backend crop recommendation endpoint for voice-driven crop planning.
+   * Read-only: Prefer the LIVE crop recommendation displayed on the Crop Guidance screen,
+   * otherwise call backend /api/crop-guidance/recommend with the full required schema.
    */
   public async fetchCropGuidanceRecommendation(params: {
     soilType?: string;
     region?: string;
     season?: string;
     landArea?: number;
+    preferScreen?: boolean;
   }): Promise<ActionResult> {
+    const screenGuidance = contextService.getFreshScreenData<any>("cropGuidance", 15 * 60 * 1000);
+    if (params.preferScreen !== false && screenGuidance?.result?.recommended_crop) {
+      const r = screenGuidance.result;
+      const pct = typeof r.confidence_score === "number" ? `${(r.confidence_score * 100).toFixed(1)}%` : "N/A";
+      const crop = r.recommended_crop;
+      return {
+        success: true,
+        messageEn: `The current recommendation displayed on your Crop Guidance screen is ${crop} (confidence ${pct}, soil ${screenGuidance.form?.soil_type || "configured"}, season ${screenGuidance.form?.season || "configured"}).`,
+        messageTe: `మీ పంట సలహా స్క్రీన్‌పై ప్రస్తుతం సిఫార్సు చేయబడిన పంట ${crop} (నమ్మకం ${pct}).`,
+        data: r,
+        cardType: "crop_plan",
+        cardData: r,
+      };
+    }
+
+    const f = screenGuidance?.form || {};
+    if (
+      !f.nitrogen &&
+      !f.phosphorus &&
+      !f.potassium &&
+      !params.soilType
+    ) {
+      return {
+        success: false,
+        messageEn:
+          "No crop recommendation is currently displayed yet. Open Crop Guidance, enter your soil NPK, pH, temperature, humidity, and rainfall, and run the recommendation.",
+        messageTe:
+          "ప్రస్తుతం పంట సిఫార్సు ఇంకా రూపొందించబడలేదు. పంట సలహాలు పేజీని తెరిచి మీ నేల NPK, pH, ఉష్ణోగ్రత, వర్షపాతం వివరాలు నమోదు చేసి సిఫార్సు పొందండి.",
+      };
+    }
+
     try {
       const res = await fetch(`${API_BASE}/crop-guidance/recommend`, {
         method: "POST",
         headers: this.getAuthHeaders(),
         body: JSON.stringify({
-          soil_type: params.soilType || "Loamy",
-          location: params.region || "",
-          season: params.season || "Kharif",
-          farm_size: params.landArea || 1,
+          soil_type: params.soilType || f.soil_type || "Loamy",
+          nitrogen: Number(f.nitrogen ?? 40),
+          phosphorus: Number(f.phosphorus ?? 35),
+          potassium: Number(f.potassium ?? 35),
+          temperature: Number(f.temperature ?? 27),
+          humidity: Number(f.humidity ?? 65),
+          rainfall: Number(f.rainfall ?? 110),
+          ph: Number(f.ph ?? 6.5),
+          season: params.season || f.season || "Kharif",
         }),
       });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = await res.json();
-      const recs = data?.recommendations || data?.crops || [];
+      const crop = data?.recommended_crop;
+      const pct = typeof data?.confidence_score === "number" ? `${(data.confidence_score * 100).toFixed(1)}%` : "";
+      if (crop) {
+        return {
+          success: true,
+          messageEn: `Recommended crop based on your soil parameters: ${crop}${pct ? ` (${pct} confidence)` : ""}.`,
+          messageTe: `మీ నేల వివరాల ఆధారంగా సిఫార్సు చేయబడిన పంట: ${crop}${pct ? ` (నమ్మకం ${pct})` : ""}.`,
+          data,
+          cardType: "crop_plan",
+          cardData: data,
+        };
+      }
       return {
-        success: true,
-        messageEn:
-          Array.isArray(recs) && recs.length > 0
-            ? `Crop recommendations received: ${recs.map((r: any) => (typeof r === "string" ? r : r.crop || r.name)).join(", ")}.`
-            : `Crop guidance response received: ${JSON.stringify(data).slice(0, 220)}.`,
-        messageTe:
-          Array.isArray(recs) && recs.length > 0
-            ? `సిఫార్సు చేయబడిన పంటలు: ${recs.map((r: any) => (typeof r === "string" ? r : r.crop || r.name)).join(", ")}.`
-            : `పంట సలహా సమాధానం అందింది.`,
-        data,
-        cardType: "crop_plan",
-        cardData: data,
+        success: false,
+        messageEn: "The crop guidance service did not return a recommendation.",
+        messageTe: "పంట సిఫార్సు సేవ నుండి ఫలితం రాలేదు.",
       };
     } catch (e: any) {
       return {
@@ -1189,7 +1316,8 @@ export class ActionRegistry {
           current_path: params.currentPath,
           screen_context: screenContext,
           interactive_elements: snap.manifest,
-          conversation_history: params.conversationHistory.slice(-6),
+          conversation_history: params.conversationHistory.slice(-8),
+          include_server_snapshot: true,
           ...(screenImageBase64 ? { screen_image_base64: screenImageBase64 } : {}),
         }),
         signal: controller.signal,

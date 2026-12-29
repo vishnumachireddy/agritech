@@ -20,78 +20,13 @@ interface Scheme {
   icon_name: string;
 }
 
-const DEFAULT_SCHEMES: Scheme[] = [
-  {
-    id: "scheme-1",
-    title: "PM-KISAN (Pradhan Mantri Kisan Samman Nidhi)",
-    category: "Financial",
-    description: "Income support of ₹6,000/- per year in three equal installments to all landholding farmer families.",
-    benefits: ["₹6,000 direct bank transfer per year", "Direct Benefit Transfer (DBT)", "100% Central Govt Funded"],
-    official_url: "https://pmkisan.gov.in/",
-    icon_name: "Landmark"
-  },
-  {
-    id: "scheme-2",
-    title: "Pradhan Mantri Fasal Bima Yojana (PMFBY)",
-    category: "Insurance",
-    description: "Comprehensive risk insurance coverage to farmers suffering crop loss or damage arising out of natural calamities.",
-    benefits: ["Low premium rate: 1.5% Rabi & 2% Kharif", "Full sum insured protection for calamities", "Fast tech-enabled claim settlement"],
-    official_url: "https://pmfby.gov.in/",
-    icon_name: "ShieldCheck"
-  },
-  {
-    id: "scheme-3",
-    title: "Paramparagat Krishi Vikas Yojana (PKVY)",
-    category: "Organic",
-    description: "Promotes organic agriculture through cluster approach and Participatory Guarantee System (PGS) certification.",
-    benefits: ["₹50,000/ha financial assistance over 3 years", "Free organic certification support", "Direct market linkage for organic produce"],
-    official_url: "https://pgsindia-ncof.gov.in/",
-    icon_name: "Leaf"
-  },
-  {
-    id: "scheme-4",
-    title: "Soil Health Card Scheme",
-    category: "Infrastructure",
-    description: "Issues soil health cards to farmers with customized 12-parameter nutrient and fertilizer recommendations.",
-    benefits: ["12-parameter scientific soil testing", "Targeted nutrient dosage guidance", "Lowers fertilizer costs & increases crop yield"],
-    official_url: "https://soilhealth.dac.gov.in/",
-    icon_name: "Building"
-  },
-  {
-    id: "scheme-5",
-    title: "Kisan Credit Card (KCC) Scheme",
-    category: "Financial",
-    description: "Provides timely and flexible institutional credit to farmers for agriculture and allied activities.",
-    benefits: ["Concessional interest rate at 4% per annum", "Collateral-free loan up to ₹1.60 Lakh", "Flexible repayment schedule matching harvests"],
-    official_url: "https://myscheme.gov.in/schemes/kcc",
-    icon_name: "Landmark"
-  },
-  {
-    id: "scheme-6",
-    title: "e-NAM (National Agriculture Market)",
-    category: "Marketing",
-    description: "Pan-India electronic trading portal networking APMC mandis to create a unified national agricultural marketplace.",
-    benefits: ["Transparent online electronic price discovery", "Direct market access to bulk buyers nationwide", "Instant online payment settlements"],
-    official_url: "https://enam.gov.in/",
-    icon_name: "BarChart3"
-  },
-  {
-    id: "scheme-7",
-    title: "Pradhan Mantri Krishi Sinchayee Yojana (PMKSY)",
-    category: "Infrastructure",
-    description: "End-to-end irrigation solution with focus on Per Drop More Crop micro-irrigation systems.",
-    benefits: ["Up to 55% subsidy on drip and sprinkler sets", "Water source sustainability & farm ponds", "Drastic reduction in electricity and water wastage"],
-    official_url: "https://pmksy.gov.in/",
-    icon_name: "Shield"
-  }
-];
-
 const GovtSchemes = () => {
   const [active, setActive] = useState("All");
   const [search, setSearch] = useState("");
-  const [schemes, setSchemes] = useState<Scheme[]>(DEFAULT_SCHEMES);
-  const [loading, setLoading] = useState(false);
+  const [schemes, setSchemes] = useState<Scheme[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [dataSource, setDataSource] = useState<"live" | "unavailable">("live");
 
   useEffect(() => {
     const fetchSchemes = async () => {
@@ -103,13 +38,21 @@ const GovtSchemes = () => {
           .select("*")
           .order("created_at", { ascending: true });
 
-        if (fetchError || !data || data.length === 0) {
-          setSchemes(DEFAULT_SCHEMES);
+        if (fetchError) {
+          setSchemes([]);
+          setDataSource("unavailable");
+          setError(fetchError.message || "Unable to fetch live government schemes.");
+        } else if (!data || !Array.isArray(data) || data.length === 0) {
+          setSchemes([]);
+          setDataSource("live");
         } else {
           setSchemes(data as Scheme[]);
+          setDataSource("live");
         }
       } catch (err: any) {
-        setSchemes(DEFAULT_SCHEMES);
+        setSchemes([]);
+        setDataSource("unavailable");
+        setError(err?.message || "Network error while loading government schemes.");
       } finally {
         setLoading(false);
       }
@@ -125,13 +68,15 @@ const GovtSchemes = () => {
 
   useEffect(() => {
     contextService.setScreenData("govtSchemes", {
+      dataSource,
+      apiError: error || undefined,
       allRecords: schemes,
       visibleRecords: filtered,
       filters: { category: active },
       searchQuery: search,
       availableActions: ["search_schemes", "filter_category", "open_official_link"],
     });
-  }, [schemes, filtered, active, search]);
+  }, [schemes, filtered, active, search, dataSource, error]);
 
   return (
     <div className="animate-fade-in">

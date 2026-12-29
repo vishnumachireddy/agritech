@@ -1,20 +1,17 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
-    Calendar,
-    MapPin,
-    Sprout,
-    ChevronRight,
-    AlertCircle,
-    Clock,
-    Droplets,
-    FlaskConical,
-    ShieldCheck,
-    Wheat,
-    Zap,
-    TrendingUp,
-    Wind,
-    Sun,
-    Activity
+  Calendar,
+  MapPin,
+  Sprout,
+  AlertCircle,
+  Clock,
+  Droplets,
+  ShieldCheck,
+  Wheat,
+  Sun,
+  Activity,
+  Zap,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,366 +21,495 @@ import { toast } from "sonner";
 import { contextService } from "@/services/voice/ContextService";
 
 interface TimelineStage {
-    id: number;
-    title: string;
-    durationDays: number;
-    icon: React.ElementType;
-    actions: string[];
-    fertilizer: string;
-    irrigation: string;
-    risks: string[];
+  id: number;
+  title: string;
+  durationDays: number;
+  icon: React.ElementType;
+  actions: string[];
+  fertilizer: string;
+  irrigation: string;
+  risks: string[];
+}
+
+interface ComputedStage extends TimelineStage {
+  startDay: number;
+  endDay: number;
+  startDate: string;
+  endDate: string;
+  status: "completed" | "current" | "upcoming";
 }
 
 const CROPS = [
-    { id: "tomato", name: "Tomato (Hybrid)", region: "Southern Plateau" },
-    { id: "rice", name: "Rice (Short Grain)", region: "Coastal Delta" },
-    { id: "cotton", name: "Cotton (Bt)", region: "Semi-Arid Central" },
-    { id: "wheat", name: "Wheat (Winter)", region: "Northern Plains" }
+  { id: "tomato", name: "Tomato (Hybrid)", region: "Southern Plateau", scale: 1.0 },
+  { id: "rice", name: "Rice (Short Grain)", region: "Coastal Delta", scale: 1.2 },
+  { id: "cotton", name: "Cotton (Bt)", region: "Semi-Arid Central", scale: 1.5 },
+  { id: "wheat", name: "Wheat (Winter)", region: "Northern Plains", scale: 1.25 },
 ];
 
 const STAGES_TEMPLATE: TimelineStage[] = [
-    {
-        id: 1,
-        title: "Seed Sowing",
-        durationDays: 5,
-        icon: Sprout,
-        actions: ["Soil preparation", "Seed treatment", "Depth check"],
-        fertilizer: "Basal application of NPK (12:32:16)",
-        irrigation: "Light pre-sowing irrigation",
-        risks: ["Soil-borne pests", "Early moisture stress"]
-    },
-    {
-        id: 2,
-        title: "Germination",
-        durationDays: 10,
-        icon: Zap,
-        actions: ["Emergence monitoring", "Soil crust breaking"],
-        fertilizer: "No top-dress required",
-        irrigation: "Frequent misting / light watering",
-        risks: ["Seed rotting", "Poor germination percentage"]
-    },
-    {
-        id: 3,
-        title: "Vegetative Growth",
-        durationDays: 25,
-        icon: Activity,
-        actions: ["Weeding", "Inter-cultivation", "Thinning"],
-        fertilizer: "Urea top-dressing (45 days post-sowing)",
-        irrigation: "Alternate day furrow irrigation",
-        risks: ["Aphid attack", "Nutrient deficiency symptoms"]
-    },
-    {
-        id: 4,
-        title: "Flowering Stage",
-        durationDays: 20,
-        icon: Sun,
-        actions: ["Nipping", "Pest scouting", "Flower retention"],
-        fertilizer: "MOP (Muriate of Potash) application",
-        irrigation: "Maintain consistent soil moisture",
-        risks: ["Heat wave stress", "Bollworm / Early larvae"]
-    },
-    {
-        id: 5,
-        title: "Fruit Development",
-        durationDays: 30,
-        icon: Droplets,
-        actions: ["Support / Staking", "Nutrient spraying"],
-        fertilizer: "Boron & Calcium foliar spray",
-        irrigation: "Critical irrigation needed",
-        risks: ["Fruit cracking", "Fungal infections"]
-    },
-    {
-        id: 6,
-        title: "Harvest",
-        durationDays: 10,
-        icon: Wheat,
-        actions: ["Quality grading", "Sorting", "Post-harvest storage"],
-        fertilizer: "Withdrawal (Stop 15 days prior)",
-        irrigation: "Reduce irrigation gradually",
-        risks: ["Excess rainfall", "Weight loss during transit"]
-    }
+  {
+    id: 1,
+    title: "Seed Sowing",
+    durationDays: 5,
+    icon: Sprout,
+    actions: ["Soil preparation", "Seed treatment", "Depth check"],
+    fertilizer: "Basal application of NPK (12:32:16)",
+    irrigation: "Light pre-sowing irrigation",
+    risks: ["Soil-borne pests", "Early moisture stress"],
+  },
+  {
+    id: 2,
+    title: "Germination",
+    durationDays: 10,
+    icon: Zap,
+    actions: ["Emergence monitoring", "Soil crust breaking"],
+    fertilizer: "No top-dress required",
+    irrigation: "Frequent misting / light watering",
+    risks: ["Seed rotting", "Poor germination percentage"],
+  },
+  {
+    id: 3,
+    title: "Vegetative Growth",
+    durationDays: 25,
+    icon: Activity,
+    actions: ["Weeding", "Inter-cultivation", "Thinning"],
+    fertilizer: "Nitrogen top-dressing (split dose)",
+    irrigation: "Alternate day furrow/drip irrigation",
+    risks: ["Aphid attack", "Nutrient deficiency symptoms"],
+  },
+  {
+    id: 4,
+    title: "Flowering Stage",
+    durationDays: 20,
+    icon: Sun,
+    actions: ["Nipping", "Pest scouting", "Flower retention"],
+    fertilizer: "MOP (Muriate of Potash) application",
+    irrigation: "Maintain consistent soil moisture",
+    risks: ["Heat wave stress", "Bollworm / Early larvae"],
+  },
+  {
+    id: 5,
+    title: "Fruit Development",
+    durationDays: 30,
+    icon: Droplets,
+    actions: ["Support / Staking", "Nutrient spraying"],
+    fertilizer: "Boron & Calcium foliar spray",
+    irrigation: "Critical irrigation needed",
+    risks: ["Fruit cracking", "Fungal infections"],
+  },
+  {
+    id: 6,
+    title: "Harvest",
+    durationDays: 10,
+    icon: Wheat,
+    actions: ["Quality grading", "Sorting", "Post-harvest storage"],
+    fertilizer: "Withdrawal (Stop 15 days prior)",
+    irrigation: "Reduce irrigation gradually",
+    risks: ["Excess rainfall", "Weight loss during transit"],
+  },
 ];
 
+const formatDateIN = (baseIso: string, offsetDays: number): string => {
+  const base = new Date(`${baseIso}T00:00:00`);
+  if (Number.isNaN(base.getTime())) return baseIso;
+  base.setDate(base.getDate() + offsetDays);
+  return base.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+};
+
+const formatIsoDate = (baseIso: string, offsetDays: number): string => {
+  const base = new Date(`${baseIso}T00:00:00`);
+  if (Number.isNaN(base.getTime())) return baseIso;
+  base.setDate(base.getDate() + offsetDays);
+  return base.toISOString().split("T")[0];
+};
+
 const AgriChrono = () => {
-    const [selectedCrop, setSelectedCrop] = useState(CROPS[0].id);
-    const [sowingDate, setSowingDate] = useState(new Date().toISOString().split('T')[0]);
-    const [region, setRegion] = useState(CROPS[0].region);
-    const [isActive, setIsActive] = useState(false);
-    const [currentProgress, setCurrentProgress] = useState(0);
+  const [selectedCrop, setSelectedCrop] = useState(CROPS[0].id);
+  const [sowingDate, setSowingDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [region, setRegion] = useState(CROPS[0].region);
+  const [isActive, setIsActive] = useState(true);
 
-    useEffect(() => {
-        const cropObj = CROPS.find((c) => c.id === selectedCrop);
-        contextService.setScreenData("agriChrono", {
-            selectedCrop: cropObj?.name || selectedCrop,
-            region,
-            sowingDate,
-            isActive,
-            currentProgress,
-            stages: STAGES_TEMPLATE.map((s) => ({ title: s.title, durationDays: s.durationDays })),
-            availableActions: ["select_crop", "set_sowing_date", "start_lifecycle_timeline"],
-        });
-    }, [selectedCrop, region, sowingDate, isActive, currentProgress]);
+  const cropObj = useMemo(() => CROPS.find((c) => c.id === selectedCrop) || CROPS[0], [selectedCrop]);
 
-    const handleStart = () => {
-        setIsActive(true);
-        toast.success("AI Lifecycle Engine Initialized!");
-        // Simulate real-time progress for demo
-        setCurrentProgress(35);
+  const schedule = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const sown = new Date(`${sowingDate}T00:00:00`);
+    const validSown = Number.isNaN(sown.getTime()) ? today : sown;
+    const rawElapsed = Math.floor((today.getTime() - validSown.getTime()) / (1000 * 60 * 60 * 24));
+    const daysElapsed = Math.max(0, rawElapsed);
+
+    let cursor = 0;
+    const stages: ComputedStage[] = STAGES_TEMPLATE.map((stage) => {
+      const scaledDuration = Math.max(3, Math.round(stage.durationDays * cropObj.scale));
+      const startDay = cursor;
+      const endDay = cursor + scaledDuration;
+      cursor = endDay;
+
+      let status: "completed" | "current" | "upcoming" = "upcoming";
+      if (daysElapsed >= endDay) {
+        status = "completed";
+      } else if (daysElapsed >= startDay) {
+        status = "current";
+      }
+
+      return {
+        ...stage,
+        durationDays: scaledDuration,
+        startDay,
+        endDay,
+        startDate: formatDateIN(sowingDate, startDay),
+        endDate: formatDateIN(sowingDate, endDay),
+        status,
+      };
+    });
+
+    const totalDurationDays = cursor;
+    const currentProgress =
+      rawElapsed < 0
+        ? 0
+        : Math.min(100, Math.max(0, Math.round((daysElapsed / Math.max(totalDurationDays, 1)) * 100)));
+    const expectedHarvestDate = formatDateIN(sowingDate, totalDurationDays);
+    const expectedHarvestIso = formatIsoDate(sowingDate, totalDurationDays);
+    const daysRemaining = Math.max(0, totalDurationDays - daysElapsed);
+    const activeStage =
+      rawElapsed < 0
+        ? null
+        : stages.find((s) => s.status === "current") || stages[stages.length - 1];
+
+    const upcomingActions = stages
+      .filter((s) => s.status !== "completed")
+      .slice(0, 3)
+      .map((s) => ({
+        title: `${s.title}: ${s.fertilizer}`,
+        subtitle: `${s.startDate} • Day ${s.startDay + 1} (${Math.max(0, s.startDay - daysElapsed)} days away)`,
+        severity: s.status === "current" ? "current" : "upcoming",
+      }));
+
+    return {
+      rawElapsed,
+      daysElapsed,
+      daysRemaining,
+      totalDurationDays,
+      currentProgress,
+      expectedHarvestDate,
+      expectedHarvestIso,
+      activeStage,
+      stages,
+      upcomingActions,
     };
+  }, [cropObj, sowingDate]);
 
-    const calculateDate = (daysFromStart: number) => {
-        const date = new Date(sowingDate);
-        date.setDate(date.getDate() + daysFromStart);
-        return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-    };
+  useEffect(() => {
+    contextService.setScreenData("agriChrono", {
+      selectedCrop: cropObj.name,
+      region,
+      sowingDate,
+      isActive,
+      daysElapsed: schedule.rawElapsed < 0 ? 0 : schedule.daysElapsed,
+      daysRemaining: schedule.daysRemaining,
+      totalDurationDays: schedule.totalDurationDays,
+      expectedHarvestDate: schedule.expectedHarvestDate,
+      expectedHarvestIso: schedule.expectedHarvestIso,
+      currentStage:
+        schedule.rawElapsed < 0
+          ? "Scheduled (Not Sown Yet)"
+          : schedule.activeStage?.title || "Harvest Ready",
+      currentProgress: schedule.currentProgress,
+      stages: schedule.stages.map((s) => ({
+        title: s.title,
+        durationDays: s.durationDays,
+        startDate: s.startDate,
+        endDate: s.endDate,
+        status: s.status,
+      })),
+      availableActions: ["select_crop", "set_sowing_date", "update_region"],
+    });
+  }, [cropObj.name, region, sowingDate, isActive, schedule]);
 
-    return (
-        <div className="min-h-screen bg-[#050B05] text-white p-3 sm:p-6 pb-20 font-sans overflow-x-hidden relative">
-            {/* Futuristic Background Glows */}
-            <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-agri-green/10 blur-[120px] rounded-full pointer-events-none" />
-            <div className="absolute bottom-0 left-0 w-[500px] h-[500px] bg-agri-amber/5 blur-[120px] rounded-full pointer-events-none" />
+  const handleCropChange = (cropId: string) => {
+    setSelectedCrop(cropId);
+    const next = CROPS.find((c) => c.id === cropId);
+    if (next) setRegion(next.region);
+  };
 
-            <div className="max-w-7xl mx-auto relative z-10">
-                <header className="mb-6 sm:mb-10 animate-in fade-in slide-in-from-top duration-700">
-                    <div className="flex items-center gap-3 sm:gap-4 mb-2">
-                        <div className="p-2.5 sm:p-3 bg-agri-green/20 rounded-2xl border border-agri-green/30 flex-shrink-0">
-                            <Clock className="w-6 h-6 sm:w-8 sm:h-8 text-agri-green animate-pulse" />
-                        </div>
-                        <div>
-                            <h1 className="text-2xl sm:text-4xl font-bold tracking-tight bg-gradient-to-r from-white via-white to-agri-green/50 bg-clip-text text-transparent">
-                                AgriChrono™
-                            </h1>
-                            <p className="text-agri-green font-mono text-xs sm:text-sm tracking-widest uppercase">Precision Crop Lifecycle Intelligence</p>
-                        </div>
-                    </div>
-                    <p className="text-xs sm:text-sm text-muted-foreground mt-1">From seed to harvest, powered by predictive AI timing</p>
-                </header>
+  const handleGenerate = () => {
+    setIsActive(true);
+    toast.success(`Lifecycle timeline updated for ${cropObj.name}. Expected harvest: ${schedule.expectedHarvestDate}.`);
+  };
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                    {/* LEFT PANEL: INPUTS */}
-                    <div className="lg:col-span-4 space-y-6 animate-in slide-in-from-left duration-700">
-                        <Card className="bg-white/5 border-white/10 backdrop-blur-xl shadow-2xl relative overflow-hidden group">
-                            <div className="absolute inset-0 bg-gradient-to-br from-agri-green/5 to-transparent opacity-50 transition-opacity group-hover:opacity-100" />
-                            <CardHeader>
-                                <CardTitle className="text-lg flex items-center gap-2 text-white">
-                                    <Activity className="w-5 h-5 text-agri-green" /> Configuration
-                                </CardTitle>
-                                <CardDescription className="text-white/60">Initialize your farming mission parameters</CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-5 relative z-10">
-                                <div className="space-y-2">
-                                    <label className="text-xs font-bold text-agri-green/80 uppercase tracking-widest">Select Crop</label>
-                                    <select
-                                        value={selectedCrop}
-                                        onChange={(e) => setSelectedCrop(e.target.value)}
-                                        className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-agri-green/50 transition-all appearance-none cursor-pointer"
-                                    >
-                                        {CROPS.map(c => <option key={c.id} value={c.id} className="bg-zinc-900">{c.name}</option>)}
-                                    </select>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <label className="text-xs font-bold text-agri-green/80 uppercase tracking-widest">Sowing Date</label>
-                                    <div className="relative">
-                                        <input
-                                            type="date"
-                                            value={sowingDate}
-                                            onChange={(e) => setSowingDate(e.target.value)}
-                                            className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-agri-green/50 transition-all"
-                                        />
-                                        <Calendar className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-agri-green pointer-events-none" />
-                                    </div>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <label className="text-xs font-bold text-agri-green/80 uppercase tracking-widest">Region</label>
-                                    <div className="relative">
-                                        <input
-                                            type="text"
-                                            value={region}
-                                            onChange={(e) => setRegion(e.target.value)}
-                                            placeholder="Enter region..."
-                                            className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-agri-green/50 transition-all"
-                                        />
-                                        <MapPin className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-agri-green" />
-                                    </div>
-                                </div>
-
-                                <Button
-                                    onClick={handleStart}
-                                    className="w-full bg-agri-green hover:bg-agri-green/90 text-black font-bold h-14 rounded-xl shadow-lg shadow-agri-green/20 group relative overflow-hidden"
-                                >
-                                    <div className="absolute inset-0 bg-white/20 -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
-                                    <Zap className="w-5 h-5 mr-2" />
-                                    START LIFECYCLE COMMANDER
-                                </Button>
-                            </CardContent>
-                        </Card>
-
-                        {/* ALERT PREVIEW PANEL */}
-                        <Card className="bg-white/5 border-white/10 backdrop-blur-xl">
-                            <CardHeader className="pb-3 text-white">
-                                <CardTitle className="text-sm flex items-center gap-2">
-                                    <AlertCircle className="w-4 h-4 text-agri-amber" /> Upcoming Critical Actions
-                                </CardTitle>
-                            </CardHeader>
-                            <CardContent className="space-y-3">
-                                {[
-                                    { text: "Fertilizer Application due in 2 days", type: "warning", time: "Day 43" },
-                                    { text: "Preventive spray recommended in 5 days", type: "info", time: "Day 46" },
-                                    { text: "High heat (42°C) expected next week", type: "danger", time: "Day 50" }
-                                ].map((alert, i) => (
-                                    <div key={i} className="flex gap-4 p-3 bg-white/5 rounded-xl border border-white/5 hover:bg-white/10 transition-colors">
-                                        <div className={`mt-1.5 w-2 h-2 rounded-full ${alert.type === 'danger' ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' : alert.type === 'warning' ? 'bg-agri-amber shadow-[0_0_8px_#f59e0b]' : 'bg-blue-500 shadow-[0_0_8px_#3b82f6]'}`} />
-                                        <div className="flex-1">
-                                            <p className="text-sm font-medium text-white/90">{alert.text}</p>
-                                            <p className="text-[10px] text-white/40 font-mono mt-1">{alert.time} • Projected</p>
-                                        </div>
-                                    </div>
-                                ))}
-                            </CardContent>
-                        </Card>
-                    </div>
-
-                    {/* RIGHT PANEL: TIMELINE VIEW */}
-                    <div className="lg:col-span-8 animate-in slide-in-from-right duration-700">
-                        {!isActive ? (
-                            <div className="h-full flex flex-col items-center justify-center p-6 sm:p-12 md:p-20 bg-white/5 border border-dashed border-white/10 rounded-3xl text-center">
-                                <div className="w-16 h-16 sm:w-24 sm:h-24 bg-agri-green/10 rounded-full flex items-center justify-center mb-4 sm:mb-6">
-                                    <Activity className="w-8 h-8 sm:w-10 sm:h-10 text-agri-green/50 animate-pulse" />
-                                </div>
-                                <h2 className="text-xl sm:text-2xl font-bold mb-2">Systems Standby</h2>
-                                <p className="text-xs sm:text-sm text-muted-foreground max-w-sm">Configure your crop data and click start to generate the AI-driven precision lifecycle timeline.</p>
-                            </div>
-                        ) : (
-                            <div className="space-y-6 sm:space-y-8">
-                                {/* Progress Header */}
-                                <Card className="bg-black/60 border-agri-green/20 backdrop-blur-xl border relative overflow-hidden">
-                                    <div className="absolute top-0 left-0 h-1 bg-agri-green animate-[shimmer_2s_infinite]" />
-                                    <CardContent className="py-4 sm:py-6 flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-6">
-                                        <div className="flex-1 w-full">
-                                            <div className="flex justify-between items-end mb-2">
-                                                <span className="text-xs font-bold text-agri-green uppercase tracking-tighter">Total Growth Progress</span>
-                                                <span className="text-xl sm:text-2xl font-black text-white">{currentProgress}%</span>
-                                            </div>
-                                            <Progress value={currentProgress} className="h-2 bg-white/5" />
-                                        </div>
-                                        <div className="flex gap-4 sm:gap-6 border-t md:border-t-0 md:border-l border-white/10 pt-4 md:pt-0 pl-0 md:pl-6 w-full md:w-auto justify-around text-white">
-                                            <div className="text-center px-2 sm:px-4">
-                                                <p className="text-[10px] uppercase font-bold text-white/40 mb-1">Current State</p>
-                                                <Badge variant="outline" className="bg-agri-green/10 border-agri-green/30 text-agri-green font-bold">Vegetative</Badge>
-                                            </div>
-                                            <div className="text-center px-2 sm:px-4">
-                                                <p className="text-[10px] uppercase font-bold text-white/40 mb-1">Days Sown</p>
-                                                <p className="text-lg sm:text-xl font-bold font-mono">32 <span className="text-xs text-white/40">DAYS</span></p>
-                                            </div>
-                                        </div>
-                                    </CardContent>
-                                </Card>
-
-                                {/* Vertical Timeline */}
-                                <div className="relative pl-6 md:pl-0">
-                                    {/* Central Line */}
-                                    <div className="absolute left-3 md:left-1/2 top-4 bottom-4 w-px bg-gradient-to-b from-agri-green via-agri-amber to-transparent md:-translate-x-px" />
-
-                                    <div className="space-y-8 sm:space-y-12">
-                                        {STAGES_TEMPLATE.map((stage, idx) => {
-                                            const isEven = idx % 2 === 0;
-                                            const isCompleted = idx < 2;
-                                            const isCurrent = idx === 2;
-
-                                            let days = 0;
-                                            for (let i = 0; i < idx; i++) days += STAGES_TEMPLATE[i].durationDays;
-
-                                            return (
-                                                <div key={stage.id} className={`relative flex flex-col md:flex-row items-center ${isEven ? 'md:flex-row-reverse' : ''} group`}>
-                                                    {/* Central Dot */}
-                                                    <div className={`absolute left-3 -translate-x-1/2 md:left-1/2 w-5 h-5 sm:w-6 sm:h-6 rounded-full border-4 z-20 md:-translate-x-3 transition-all duration-500 scale-100 group-hover:scale-125
-                            ${isCompleted ? 'bg-agri-green border-black' : isCurrent ? 'bg-black border-agri-green animate-pulse' : 'bg-zinc-800 border-zinc-700'}`}
-                                                    />
-
-                                                    {/* Date Indicator (Mobile) */}
-                                                    <div className="md:hidden mb-2 ml-4 text-xs font-bold text-agri-green/80 flex items-center gap-2">
-                                                        <Calendar className="w-3 h-3" /> {calculateDate(days)}
-                                                    </div>
-
-                                                    {/* Card */}
-                                                    <div className={`w-full md:w-[45%] pl-4 md:pl-0 ${isEven ? 'md:pr-12' : 'md:pl-12'}`}>
-                                                        <Card className={`bg-white/5 border-white/5 transition-all duration-500 group-hover:border-white/20 hover:translate-y-[-4px] overflow-hidden
-                              ${isCurrent ? 'ring-2 ring-agri-green/30 shadow-[0_0_30px_rgba(56,163,165,0.15)] bg-white/10' : ''}`}>
-
-                                                            {/* Background Gradient */}
-                                                            {isCurrent && <div className="absolute top-0 right-0 w-32 h-32 bg-agri-green/5 blur-3xl pointer-events-none" />}
-
-                                                            <CardHeader className="p-4 pb-2">
-                                                                <div className="flex items-center justify-between mb-2">
-                                                                    <stage.icon className={`w-5 h-5 ${isCompleted || isCurrent ? 'text-agri-green' : 'text-zinc-600'}`} />
-                                                                    <div className="hidden md:block text-[10px] font-mono font-bold text-white/40 uppercase tracking-widest">{calculateDate(days)}</div>
-                                                                </div>
-                                                                <CardTitle className={`text-base font-bold ${!isCompleted && !isCurrent ? 'text-white/40' : 'text-white'}`}>
-                                                                    {stage.title}
-                                                                </CardTitle>
-                                                            </CardHeader>
-
-                                                            <CardContent className="p-4 pt-0 space-y-4">
-                                                                <div className="space-y-2">
-                                                                    <p className="text-[10px] font-bold text-agri-green uppercase tracking-widest">Key Actions</p>
-                                                                    <div className="flex flex-wrap gap-2">
-                                                                        {stage.actions.map((act, i) => (
-                                                                            <Badge key={i} variant="outline" className={`bg-transparent text-[10px] py-0 border-white/10 font-normal ${!isCompleted && !isCurrent ? 'opacity-30' : 'opacity-100'}`}>{act}</Badge>
-                                                                        ))}
-                                                                    </div>
-                                                                </div>
-
-                                                                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/5">
-                                                                    <div className="space-y-1">
-                                                                        <p className="text-[9px] font-bold text-white/30 uppercase">Fertilizer</p>
-                                                                        <p className={`text-[11px] leading-tight ${!isCompleted && !isCurrent ? 'text-white/20' : 'text-white/80'}`}>{stage.fertilizer}</p>
-                                                                    </div>
-                                                                    <div className="space-y-1">
-                                                                        <p className="text-[9px] font-bold text-white/30 uppercase">Irrigation</p>
-                                                                        <p className={`text-[11px] leading-tight ${!isCompleted && !isCurrent ? 'text-white/20' : 'text-white/80'}`}>{stage.irrigation}</p>
-                                                                    </div>
-                                                                </div>
-
-                                                                <div className="flex items-center justify-between pt-2">
-                                                                    <div className="flex gap-1">
-                                                                        {stage.risks.map((r, i) => (
-                                                                            <div key={i} title={r} className={`w-1 h-3 rounded-full ${isCurrent ? 'bg-agri-amber' : 'bg-white/10'}`} />
-                                                                        ))}
-                                                                    </div>
-                                                                    {isCompleted ? (
-                                                                        <ShieldCheck className="w-4 h-4 text-agri-green" />
-                                                                    ) : isCurrent && (
-                                                                        <TrendingUp className="w-4 h-4 text-agri-green animate-bounce" />
-                                                                    )}
-                                                                </div>
-                                                            </CardContent>
-                                                        </Card>
-                                                    </div>
-
-                                                    {/* Stage Spacing (Hidden on Mobile) */}
-                                                    <div className={`hidden md:block w-full md:w-[45%] text-right ${isEven ? 'md:pl-12 order-last' : 'md:pr-12'}`}>
-                                                        <div className="flex flex-col h-full justify-center">
-                                                            <span className={`text-4xl font-black font-mono transition-colors duration-500 opacity-10
-                                ${isCompleted || isCurrent ? 'text-agri-green' : 'text-white'}`}>
-                                                                0{stage.id}
-                                                            </span>
-                                                            <div className="h-0.5 w-12 ml-auto bg-gradient-to-r from-transparent to-agri-green/20" />
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </div>
+  return (
+    <div className="animate-fade-in space-y-6 pb-8">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5 text-primary" />
+          </div>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">
+              Crop Lifecycle Timeline
+            </h1>
+            <p className="text-xs sm:text-sm text-muted-foreground">
+              Calculate stage dates, growth progress, and expected harvest from your actual sowing date.
+            </p>
+          </div>
         </div>
-    );
+        <Badge variant="outline" className="w-fit text-xs bg-accent/60 border-primary/20 text-primary">
+          Expected Harvest: {schedule.expectedHarvestDate}
+        </Badge>
+      </header>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Configuration Panel */}
+        <div className="lg:col-span-4 space-y-4">
+          <Card className="border-border card-shadow">
+            <CardHeader className="pb-4">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Activity className="w-4 h-4 text-primary" /> Field Configuration
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Update crop, sowing date, or region to recalculate your schedule.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">Crop Variety</label>
+                <select
+                  value={selectedCrop}
+                  onChange={(e) => handleCropChange(e.target.value)}
+                  className="w-full h-10 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  {CROPS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">Sowing Date</label>
+                <div className="relative">
+                  <input
+                    type="date"
+                    value={sowingDate}
+                    onChange={(e) => setSowingDate(e.target.value)}
+                    className="w-full h-10 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">Region</label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={region}
+                    onChange={(e) => setRegion(e.target.value)}
+                    placeholder="Enter region..."
+                    className="w-full h-10 bg-background border border-input rounded-lg pl-3 pr-9 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                  <MapPin className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+                </div>
+              </div>
+
+              <Button onClick={handleGenerate} className="w-full h-10 font-medium">
+                <Calendar className="w-4 h-4 mr-2" />
+                Recalculate Timeline
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card className="border-border card-shadow">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                Upcoming Stage Actions
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2.5">
+              {schedule.upcomingActions.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  All planned stages are complete. Ready for harvest and grading.
+                </p>
+              ) : (
+                schedule.upcomingActions.map((act, i) => (
+                  <div
+                    key={i}
+                    className="p-3 rounded-lg border border-border bg-muted/40 space-y-1"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          act.severity === "current" ? "bg-primary" : "bg-amber-500"
+                        }`}
+                      />
+                      <p className="text-xs font-medium text-foreground">{act.title}</p>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground pl-4">{act.subtitle}</p>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Right Timeline Panel */}
+        <div className="lg:col-span-8 space-y-5">
+          {!isActive ? (
+            <Card className="border-dashed border-border">
+              <CardContent className="py-16 text-center space-y-2">
+                <Clock className="w-10 h-10 mx-auto text-muted-foreground/50" />
+                <p className="text-base font-semibold text-foreground">Configure your sowing date</p>
+                <p className="text-xs text-muted-foreground">
+                  Select a crop and sowing date to view stage-by-stage growth and harvest dates.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              <Card className="border-border card-shadow">
+                <CardContent className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="flex-1 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Overall Growth Progress ({schedule.totalDurationDays}-day cycle)
+                      </span>
+                      <span className="text-lg font-display font-bold text-primary">
+                        {schedule.currentProgress}%
+                      </span>
+                    </div>
+                    <Progress value={schedule.currentProgress} className="h-2" />
+                  </div>
+                  <div className="grid grid-cols-3 gap-4 border-t md:border-t-0 md:border-l border-border pt-3 md:pt-0 md:pl-5 text-center">
+                    <div>
+                      <p className="text-[11px] text-muted-foreground">Current Stage</p>
+                      <p className="text-xs font-semibold text-foreground mt-0.5">
+                        {schedule.rawElapsed < 0
+                          ? "Upcoming"
+                          : schedule.activeStage?.title || "Complete"}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-muted-foreground">Days Sown</p>
+                      <p className="text-sm font-bold text-foreground mt-0.5">
+                        {schedule.rawElapsed < 0 ? 0 : schedule.daysElapsed}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-muted-foreground">To Harvest</p>
+                      <p className="text-sm font-bold text-primary mt-0.5">
+                        {schedule.daysRemaining}d
+                      </p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <div className="space-y-3">
+                {schedule.stages.map((stage) => {
+                  const Icon = stage.icon;
+                  const isCompleted = stage.status === "completed";
+                  const isCurrent = stage.status === "current";
+                  return (
+                    <Card
+                      key={stage.id}
+                      className={`border transition-colors ${
+                        isCurrent
+                          ? "border-primary bg-primary/5 card-shadow-hover"
+                          : isCompleted
+                          ? "border-border bg-card"
+                          : "border-border bg-muted/20"
+                      }`}
+                    >
+                      <CardContent className="p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                isCurrent
+                                  ? "bg-primary text-primary-foreground"
+                                  : isCompleted
+                                  ? "bg-primary/15 text-primary"
+                                  : "bg-muted text-muted-foreground"
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <h3 className="text-sm font-semibold text-foreground">
+                                {stage.id}. {stage.title}
+                              </h3>
+                              <p className="text-[11px] text-muted-foreground">
+                                {stage.startDate} – {stage.endDate} ({stage.durationDays} days)
+                              </p>
+                            </div>
+                          </div>
+                          <Badge
+                            variant={isCurrent ? "default" : isCompleted ? "secondary" : "outline"}
+                            className="text-[11px] capitalize"
+                          >
+                            {isCompleted ? (
+                              <span className="inline-flex items-center gap-1">
+                                <CheckCircle2 className="w-3 h-3" /> Completed
+                              </span>
+                            ) : isCurrent ? (
+                              "Current Stage"
+                            ) : (
+                              "Upcoming"
+                            )}
+                          </Badge>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border/70 text-xs">
+                          <div>
+                            <p className="text-[11px] font-medium text-muted-foreground mb-0.5">
+                              Nutrient Guidance
+                            </p>
+                            <p className="text-foreground">{stage.fertilizer}</p>
+                          </div>
+                          <div>
+                            <p className="text-[11px] font-medium text-muted-foreground mb-0.5">
+                              Irrigation Guidance
+                            </p>
+                            <p className="text-foreground">{stage.irrigation}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {stage.actions.map((act) => (
+                            <Badge key={act} variant="outline" className="text-[11px] font-normal bg-background">
+                              {act}
+                            </Badge>
+                          ))}
+                          {stage.risks.map((risk) => (
+                            <Badge
+                              key={risk}
+                              variant="outline"
+                              className="text-[11px] font-normal border-amber-500/40 text-amber-700 dark:text-amber-300"
+                            >
+                              Risk: {risk}
+                            </Badge>
+                          ))}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2 text-xs text-muted-foreground pt-1">
+                <ShieldCheck className="w-4 h-4 text-primary shrink-0" />
+                <span>
+                  Dates are calculated deterministically from your sowing date ({sowingDate}) and crop duration model ({cropObj.name}).
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 };
 
 export default AgriChrono;

@@ -1,0 +1,245 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { contextService } from "@/services/voice/ContextService";
+import { actionRegistry } from "@/services/voice/ActionRegistry";
+import { intentResolver } from "@/services/voice/IntentResolver";
+import { conversationState } from "@/services/voice/ConversationState";
+import { speechSynthesisService } from "@/services/voice/SpeechSynthesisService";
+
+describe("Bilingual Telugu + English Voice & Live Screen Sync", () => {
+  beforeEach(() => {
+    conversationState.reset();
+    conversationState.setLanguageLock(null);
+    [
+      "weather",
+      "dashboard",
+      "agriMarket",
+      "marketplace",
+      "droneBooking",
+      "droneBookingHistory",
+      "cropScan",
+      "cropGuidance",
+      "agriChrono",
+      "govtSchemes",
+      "demandSupply",
+    ].forEach((k) => contextService.clearScreenData(k));
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("answers Telugu tomato price question directly from live market screen data in Telugu", async () => {
+    contextService.setScreenData("agriMarket", {
+      allRecords: [
+        { id: "c-1", name: "Tomato", price: 55, unit: "kg", quantity: 200, status: "available" },
+        { id: "c-2", name: "Onion", price: 32, unit: "kg", quantity: 400, status: "available" },
+      ],
+      visibleRecords: [
+        { id: "c-1", name: "Tomato", price: 55, unit: "kg", quantity: 200, status: "available" },
+      ],
+    });
+
+    const res = await intentResolver.resolve("ఈరోజు టమాటా ధర ఎంత?", {
+      currentPath: "/consumer/market",
+      language: "en",
+    });
+
+    expect(res.effectiveLanguage).toBe("te");
+    expect(res.spokenResponseTe).toContain("₹55");
+    expect(/[\u0C00-\u0C7F]/.test(res.spokenResponseTe)).toBe(true);
+  });
+
+  it("answers singular Telugu drone booking status question without navigating away", async () => {
+    contextService.setScreenData("droneBookingHistory", {
+      allRecords: [
+        {
+          id: "booking-sp-901",
+          booking_id: "booking-sp-901",
+          crop: "Tomato",
+          status: "CONFIRMED",
+          provider_name: "AgriFly Alpha",
+          field_area: 4,
+          estimated_cost: 2200,
+          booking_date: "2026-12-30",
+        },
+      ],
+      bookings: [
+        {
+          id: "booking-sp-901",
+          booking_id: "booking-sp-901",
+          crop: "Tomato",
+          status: "CONFIRMED",
+          provider_name: "AgriFly Alpha",
+          field_area: 4,
+          estimated_cost: 2200,
+          booking_date: "2026-12-30",
+        },
+      ],
+    });
+
+    const res = await intentResolver.resolve("నా డ్రోన్ బుకింగ్ స్టేటస్ ఏంటి?", {
+      currentPath: "/farmer/spray-booking/history",
+      language: "en",
+      userId: "farmer-1",
+    });
+
+    expect(res.type).not.toBe("navigate");
+    expect(res.effectiveLanguage).toBe("te");
+    expect(res.spokenResponseTe).toContain("booking-sp-901");
+    expect(res.spokenResponseTe).toContain("CONFIRMED");
+  });
+
+  it("reads live crop recommendation from CropGuidance screen state", async () => {
+    contextService.setScreenData("cropGuidance", {
+      activeTab: "recommend",
+      result: {
+        recommended_crop: "Rice",
+        confidence_score: 0.91,
+        explanation: "High humidity and rainfall fit Rice.",
+      },
+    });
+
+    const res = await intentResolver.resolve("What is the current crop recommendation?", {
+      currentPath: "/farmer/crop-guidance",
+      language: "en",
+    });
+
+    expect(res.spokenResponseEn).toContain("Rice");
+  });
+
+  it("reads symptoms/treatment/prevention from live cropScan and reports honestly after clear", async () => {
+    contextService.setScreenData("cropScan", {
+      disease: "Early Blight",
+      confidence: 86,
+      severity: "Moderate",
+      symptoms: ["Dark concentric rings on lower leaves"],
+      treatment: "Apply Mancozeb 2g/L spray",
+      prevention: "Avoid overhead watering",
+      scanStatus: "completed",
+    });
+
+    const enRes = await intentResolver.resolve("What disease was detected?", {
+      currentPath: "/farmer/crop-scanner",
+      language: "en",
+    });
+    expect(enRes.spokenResponseEn).toContain("Early Blight");
+    expect(enRes.spokenResponseEn).toContain("Mancozeb");
+
+    const teRes = await intentResolver.resolve("ఏ వ్యాధి వచ్చింది?", {
+      currentPath: "/farmer/crop-scanner",
+      language: "en",
+    });
+    expect(teRes.effectiveLanguage).toBe("te");
+    expect(teRes.spokenResponseTe).toContain("Early Blight");
+
+    contextService.clearScreenData("cropScan");
+    const cleared = await intentResolver.resolve("What disease was detected?", {
+      currentPath: "/farmer/crop-scanner",
+      language: "en",
+    });
+    expect(cleared.spokenResponseEn).not.toContain("Early Blight");
+  });
+
+  it("reads live expected yield from Farmer Dashboard state", async () => {
+    contextService.setScreenData("dashboard", {
+      totalCrops: 2,
+      primaryCrop: "Rice",
+      expectedYield: 4500,
+      activeOrders: 3,
+      alerts: 1,
+      revenue: 12000,
+    });
+
+    const res = await intentResolver.resolve("What is my expected yield?", {
+      currentPath: "/farmer/dashboard",
+      language: "en",
+    });
+    expect(res.spokenResponseEn).toContain("4500");
+  });
+
+  it("fetches government_schemes and get_public_farmer_profiles (not deprecated broken endpoints)", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: "s1", title: "PM-KISAN", category: "Financial" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: "f1", full_name: "Ramesh", region: "Guntur" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+
+    const schemes = await actionRegistry.fetchGovtSchemes();
+    expect(schemes.success).toBe(true);
+    expect(schemes.data).toHaveLength(1);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain("/government_schemes");
+    expect(String(fetchSpy.mock.calls[0][0])).not.toContain("/govt_schemes");
+
+    const farmers = await actionRegistry.fetchFarmersDirectory();
+    expect(farmers.success).toBe(true);
+    expect(farmers.data).toHaveLength(1);
+    expect(String(fetchSpy.mock.calls[1][0])).toContain("/rpc/get_public_farmer_profiles");
+  });
+
+  it("prevents stale cross-route agriMarket cache from overriding live marketplace API", async () => {
+    contextService.setScreenData("agriMarket", {
+      allRecords: [{ id: "stale", name: "Tomato", price: 11, unit: "kg" }],
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify([{ id: "live", name: "Tomato", price: 68, unit: "kg" }]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    const livePrice = await actionRegistry.fetchCropPrice("Tomato", {
+      currentPath: "/consumer/marketplace",
+    });
+    expect(livePrice.success).toBe(true);
+    expect(livePrice.data[0].price).toBe(68);
+  });
+
+  it("never picks an English voice for Telugu script in SpeechSynthesisService", () => {
+    const fakeEnglishOnly = [{ name: "Microsoft David - English (US)", lang: "en-US" }] as unknown as SpeechSynthesisVoice[];
+    (speechSynthesisService as any).voices = fakeEnglishOnly;
+    (speechSynthesisService as any).synth = { getVoices: () => fakeEnglishOnly };
+
+    expect(speechSynthesisService.hasTeluguVoice()).toBe(false);
+    expect(speechSynthesisService.getTeluguVoiceName()).toBeNull();
+
+    const fakeWithTelugu = [
+      ...fakeEnglishOnly,
+      { name: "Microsoft Shruti Online (Natural) - Telugu (India)", lang: "te-IN" },
+    ] as unknown as SpeechSynthesisVoice[];
+    (speechSynthesisService as any).voices = fakeWithTelugu;
+    (speechSynthesisService as any).synth = { getVoices: () => fakeWithTelugu };
+
+    expect(speechSynthesisService.hasTeluguVoice()).toBe(true);
+    expect(speechSynthesisService.getTeluguVoiceName()).toContain("Shruti");
+  });
+
+  it("includes AgriChrono computed expected harvest date in live context snippet", () => {
+    contextService.setScreenData("agriChrono", {
+      selectedCrop: "Tomato (Hybrid)",
+      region: "Southern Plateau",
+      sowingDate: "2026-12-01",
+      expectedHarvestDate: "11 Mar 2027",
+      daysElapsed: 28,
+      totalDurationDays: 100,
+      currentStage: "Vegetative Growth",
+      currentProgress: 28,
+      stages: [{ title: "Seed Sowing", durationDays: 5, startDate: "01 Dec 2026" }],
+    });
+
+    const snippet = contextService.buildLiveContextSnippet("/agri-chrono");
+    expect(snippet).toContain("11 Mar 2027");
+    expect(snippet).toContain("Vegetative Growth");
+    expect(snippet).toContain("daysElapsed=28");
+  });
+});

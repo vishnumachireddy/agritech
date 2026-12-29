@@ -39,6 +39,11 @@ const CropScanner = () => {
     setResult(null);
     setSelectedCrop("");
     setScanStage("");
+    contextService.setScreenData("cropScan", {
+      scanStatus: "idle",
+      crop: null,
+      disease: null,
+    });
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
@@ -165,11 +170,21 @@ const CropScanner = () => {
           setImageBase64(base64);
           setImageSizeKb(sizeKb);
           setResult(null);
+          contextService.setScreenData("cropScan", {
+            scanStatus: "image_ready_not_scanned",
+            crop: selectedCrop || null,
+            disease: null,
+          });
           toast.success(`Photo captured & optimized (${sizeKb} KB)`);
         } catch {
           setImagePreview(rawDataUrl);
           setImageBase64(rawDataUrl.split(",")[1]);
           setResult(null);
+          contextService.setScreenData("cropScan", {
+            scanStatus: "image_ready_not_scanned",
+            crop: selectedCrop || null,
+            disease: null,
+          });
           toast.success("Image captured!");
         } finally {
           setIsProcessingImage(false);
@@ -301,10 +316,9 @@ const CropScanner = () => {
     <div className="animate-fade-in space-y-4 sm:space-y-6">
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <ScanLine className="w-6 h-6 text-primary shrink-0" />
-        <h1 className="text-xl sm:text-2xl font-display font-bold text-foreground">AI Crop Disease Scanner</h1>
-        <span className="px-2 py-0.5 bg-agri-amber/20 text-agri-amber text-[10px] font-bold uppercase rounded-full">Pro AI System</span>
+        <h1 className="text-xl sm:text-2xl font-display font-semibold text-foreground">Crop Disease Scanner</h1>
       </div>
-      <p className="text-xs sm:text-sm text-muted-foreground -mt-3">AI detects your crop and any disease automatically from the photo.</p>
+      <p className="text-xs sm:text-sm text-muted-foreground -mt-3">Upload or capture a leaf photo to inspect disease symptoms, severity, and treatment options.</p>
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 sm:gap-6">
         {/* Upload Section */}
@@ -413,7 +427,7 @@ const CropScanner = () => {
             )}
           </div>
 
-          <div className="p-6 flex-1 bg-white">
+          <div className="p-6 flex-1 bg-card">
             {loading && (
               <div className="flex flex-col items-center justify-center text-center py-20 h-full gap-3">
                 <AgriLoader

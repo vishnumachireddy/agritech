@@ -32,28 +32,11 @@ const DemandTrends = () => {
         supabase.rpc("get_public_farmer_profiles"),
       ]);
 
-      let fetchedOrders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
-      let fetchedProfiles = Array.isArray(detailsRes.data) ? detailsRes.data : [];
-
-      if (fetchedOrders.length === 0) {
-        fetchedOrders = [
-          { crop_name: "Organic Sona Masoori Rice", quantity: 500, price_per_kg: 55, total_price: 27500, status: "delivered", created_at: "2026-02-20T10:00:00Z", farmer_id: "farmer-demo-1" },
-          { crop_name: "Organic Sona Masoori Rice", quantity: 300, price_per_kg: 58, total_price: 17400, status: "accepted", created_at: "2026-02-22T10:00:00Z", farmer_id: "farmer-demo-1" },
-          { crop_name: "Raw Organic Cotton Bales", quantity: 200, price_per_kg: 120, total_price: 24000, status: "pending", created_at: "2026-02-23T10:00:00Z", farmer_id: "farmer-demo-1" },
-          { crop_name: "Fresh Harvest Sharbati Wheat", quantity: 1000, price_per_kg: 42, total_price: 42000, status: "delivered", created_at: "2026-02-24T10:00:00Z", farmer_id: "farmer-demo-2" },
-          { crop_name: "Fresh Harvest Sharbati Wheat", quantity: 1500, price_per_kg: 45, total_price: 67500, status: "accepted", created_at: "2026-02-25T10:00:00Z", farmer_id: "farmer-demo-2" }
-        ];
-      }
-
-      if (fetchedProfiles.length === 0) {
-        fetchedProfiles = [
-          { id: "farmer-demo-1", region: "Andhra Pradesh" },
-          { id: "farmer-demo-2", region: "Maharashtra" }
-        ];
-      }
+      const fetchedOrders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
+      const fetchedProfiles = Array.isArray(detailsRes.data) ? detailsRes.data : [];
 
       setOrders(fetchedOrders);
-      setRegions(fetchedProfiles.map((p: any) => ({ region: p.region || "Andhra Pradesh", farmer_id: p.id })));
+      setRegions(fetchedProfiles.map((p: any) => ({ region: p.region || "Unspecified", farmer_id: p.id })));
     } catch (err) {
       console.error("fetchData error in DemandTrends:", err);
     } finally {
@@ -72,15 +55,6 @@ const DemandTrends = () => {
 
   const activeOrders = useMemo(() => orders.filter((o) => o.status !== "rejected"), [orders]);
   const cropNames = useMemo(() => [...new Set(activeOrders.map((o) => o.crop_name))].sort(), [activeOrders]);
-
-  useEffect(() => {
-    contextService.setScreenData("demandTrends", {
-      allRecords: orders,
-      visibleRecords: selectedCrop === "all" ? activeOrders : activeOrders.filter((o) => o.crop_name === selectedCrop),
-      filters: { crop: selectedCrop },
-      availableActions: ["filter_crop", "read_price_trends"],
-    });
-  }, [orders, activeOrders, selectedCrop]);
 
   // Price trends: avg price per day for selected crop
   const priceTrends = useMemo(() => {
@@ -116,7 +90,7 @@ const DemandTrends = () => {
     const farmerRegion = new Map(regions.map((r) => [r.farmer_id, r.region]));
     const byRegion: Record<string, { orders: number; quantity: number }> = {};
     activeOrders.forEach((o) => {
-      const region = farmerRegion.get(o.farmer_id) || "Andhra Pradesh";
+      const region = farmerRegion.get(o.farmer_id) || "Unspecified";
       if (!byRegion[region]) byRegion[region] = { orders: 0, quantity: 0 };
       byRegion[region].orders += 1;
       byRegion[region].quantity += o.quantity;
@@ -125,6 +99,19 @@ const DemandTrends = () => {
       .map(([region, v]) => ({ region, ...v }))
       .sort((a, b) => b.orders - a.orders);
   }, [activeOrders, regions]);
+
+  useEffect(() => {
+    contextService.setScreenData("demandTrends", {
+      allRecords: orders,
+      visibleRecords: selectedCrop === "all" ? activeOrders : activeOrders.filter((o) => o.crop_name === selectedCrop),
+      filters: { crop: selectedCrop },
+      priceTrends,
+      demandCrops,
+      regionData,
+      dataSource: "live",
+      availableActions: ["filter_crop", "read_price_trends"],
+    });
+  }, [orders, activeOrders, selectedCrop, priceTrends, demandCrops, regionData]);
 
   const getDemandBadge = (level: string) => {
     if (level === "very_high") return <Badge className="bg-orange-500/15 text-orange-600 border-orange-500/30 gap-0.5"><Flame className="w-3 h-3" /> Very High</Badge>;

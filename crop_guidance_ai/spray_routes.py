@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Request, Depends
+from fastapi import APIRouter, HTTPException, Request, Depends, Header
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, date
@@ -6,10 +6,17 @@ from zoneinfo import ZoneInfo
 import uuid
 import os
 import asyncio
+import database as _db_mod
 from database import db, spray_providers_collection, drone_bookings_collection
-from api_routes import manager
+from api_routes import manager, extract_token_user
 from cache_service import cache_service
 from email_service import send_drone_booking_email
+from soft_delete import (
+    not_deleted_mongo_filter,
+    is_active_record,
+    build_soft_delete_fields,
+    write_audit_log,
+)
 
 spray_router = APIRouter()
 
@@ -143,18 +150,21 @@ async def get_spray_providers(service_type: Optional[str] = None, region: Option
     if cached is not None:
         return cached
 
-    query = {"is_available": True}
+    query = not_deleted_mongo_filter({"is_available": True})
     if service_type and service_type != "all":
-        query["$or"] = [{"service_type": service_type}, {"service_type": "Both"}]
+        query["$and"][0]["$or"] = [{"service_type": service_type}, {"service_type": "Both"}]
     if region and region != "all":
-        query["service_region"] = region
+        query["$and"][0]["service_region"] = region
 
-    try:
-        cursor = spray_providers_collection.find(query, {"_id": 0})
-        providers = await cursor.to_list(length=100)
-    except Exception as e:
-        print(f"MongoDB query fallback for spray providers: {e}")
-        providers = []
+    providers = []
+    if _db_mod.is_mongo_online:
+        try:
+            cursor = spray_providers_collection.find(query, {"_id": 0})
+            providers = await cursor.to_list(length=100)
+        except Exception as e:
+            _db_mod.mark_mongo_offline()
+            print(f"MongoDB query fallback for spray providers: {e}")
+            providers = []
     
     # Fallback default providers if database empty or offline
     if not providers:
@@ -299,43 +309,135 @@ async def create_spray_booking(req: CreateBookingRequest):
     return booking_doc
 
 @spray_router.get("/api/drone-bookings")
-async def get_spray_bookings(farmer_id: Optional[str] = None, provider_id: Optional[str] = None):
-    query = {}
-    if farmer_id:
-        query["farmer_id"] = farmer_id
+async def get_spray_bookings(
+    farmer_id: Optional[str] = None,
+    provider_id: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+):
+    auth_user = extract_token_user(authorization)
+    effective_farmer_id = farmer_id
+    # Strict privacy scoping: when authenticated as a farmer, never allow reading another farmer's bookings
+    if auth_user and auth_user.get("role") == "farmer" and auth_user.get("sub"):
+        effective_farmer_id = auth_user["sub"]
+
+    base_query = {}
+    if effective_farmer_id:
+        base_query["farmer_id"] = effective_farmer_id
     if provider_id:
-        query["provider_id"] = provider_id
+        base_query["provider_id"] = provider_id
 
+    mongo_query = not_deleted_mongo_filter(base_query)
+    mongo_succeeded = False
     bookings = []
-    try:
-        cursor = drone_bookings_collection.find(query, {"_id": 0}).sort("created_at", -1)
-        bookings = await cursor.to_list(length=200)
-    except Exception as e:
-        print(f"MongoDB query fallback for spray bookings: {e}")
-        bookings = []
+    if _db_mod.is_mongo_online:
+        try:
+            cursor = drone_bookings_collection.find(mongo_query, {"_id": 0}).sort("created_at", -1)
+            bookings = await cursor.to_list(length=200)
+            mongo_succeeded = True
+        except Exception as e:
+            _db_mod.mark_mongo_offline()
+            print(f"MongoDB query fallback for spray bookings: {e}")
+            bookings = []
 
-    # Fallback seed booking for immediate rendering
-    if not bookings:
-        filtered = IN_MEMORY_BOOKINGS
-        if farmer_id:
-            filtered = [b for b in filtered if b.get("farmer_id") == farmer_id]
+    # Only fall back to in-memory records when MongoDB query failed/offline; never leak demo bookings into online DB empty results
+    if not mongo_succeeded and not bookings:
+        filtered = [b for b in IN_MEMORY_BOOKINGS if is_active_record(b)]
+        if effective_farmer_id:
+            filtered = [b for b in filtered if b.get("farmer_id") == effective_farmer_id]
         if provider_id:
             filtered = [b for b in filtered if b.get("provider_id") == provider_id]
         bookings = filtered
     return bookings
 
 @spray_router.get("/api/drone-bookings/{booking_id}")
-async def get_single_booking(booking_id: str):
+async def get_single_booking(booking_id: str, authorization: Optional[str] = Header(None)):
+    auth_user = extract_token_user(authorization)
     booking = None
-    try:
-        booking = await drone_bookings_collection.find_one({"$or": [{"id": booking_id}, {"booking_id": booking_id}]}, {"_id": 0})
-    except Exception as e:
-        print(f"MongoDB query fallback for single booking: {e}")
+    if _db_mod.is_mongo_online:
+        try:
+            booking = await drone_bookings_collection.find_one(
+                not_deleted_mongo_filter({"$or": [{"id": booking_id}, {"booking_id": booking_id}]}),
+                {"_id": 0},
+            )
+        except Exception as e:
+            _db_mod.mark_mongo_offline()
+            print(f"MongoDB query fallback for single booking: {e}")
     if not booking:
-        booking = next((b for b in IN_MEMORY_BOOKINGS if b.get("id") == booking_id or b.get("booking_id") == booking_id), None)
+        booking = next(
+            (
+                b for b in IN_MEMORY_BOOKINGS
+                if is_active_record(b) and (b.get("id") == booking_id or b.get("booking_id") == booking_id)
+            ),
+            None,
+        )
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
+    if auth_user and auth_user.get("role") == "farmer" and booking.get("farmer_id") != auth_user.get("sub"):
+        raise HTTPException(status_code=403, detail="Unauthorized: Cannot access another farmer's booking.")
     return booking
+
+
+@spray_router.delete("/api/drone-bookings/{booking_id}")
+async def soft_delete_booking(
+    booking_id: str,
+    reason: Optional[str] = "",
+    authorization: Optional[str] = Header(None),
+):
+    """Soft-deletes a spray booking while preserving its history and recording an audit trail."""
+    auth_user = extract_token_user(authorization)
+    actor_id = (auth_user or {}).get("sub") or "system"
+    actor_role = (auth_user or {}).get("role") or "system"
+
+    existing = None
+    try:
+        existing = await drone_bookings_collection.find_one(
+            not_deleted_mongo_filter({"$or": [{"id": booking_id}, {"booking_id": booking_id}]}),
+            {"_id": 0},
+        )
+    except Exception:
+        existing = None
+    if not existing:
+        existing = next(
+            (
+                b for b in IN_MEMORY_BOOKINGS
+                if is_active_record(b) and (b.get("id") == booking_id or b.get("booking_id") == booking_id)
+            ),
+            None,
+        )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Booking not found or already deleted")
+    if auth_user and actor_role == "farmer" and existing.get("farmer_id") != actor_id:
+        raise HTTPException(status_code=403, detail="Unauthorized: Cannot delete another farmer's booking.")
+
+    sd_fields = build_soft_delete_fields(actor_id=actor_id, reason=reason or "Soft deleted booking")
+    try:
+        await drone_bookings_collection.update_many(
+            {"$or": [{"id": booking_id}, {"booking_id": booking_id}]},
+            {"$set": sd_fields},
+        )
+    except Exception as e:
+        print(f"MongoDB soft-delete warning for booking: {e}")
+
+    for b in IN_MEMORY_BOOKINGS:
+        if b.get("id") == booking_id or b.get("booking_id") == booking_id:
+            b.update(sd_fields)
+
+    await write_audit_log(
+        action="soft_delete",
+        table="drone_bookings",
+        record_id=booking_id,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        reason=sd_fields["deleted_reason"],
+        db=db,
+        is_mongo_online=_db_mod.is_mongo_online,
+    )
+    await manager.broadcast("drone_bookings", "DELETE", {"id": booking_id, "soft_deleted": True})
+    try:
+        await cache_service.delete_namespace("drone_bookings")
+    except Exception:
+        pass
+    return {"status": "soft_deleted", "booking_id": booking_id, "deleted_at": sd_fields["deleted_at"]}
 
 @spray_router.put("/api/drone-bookings/{booking_id}/status")
 async def update_booking_status(booking_id: str, req: UpdateStatusRequest):

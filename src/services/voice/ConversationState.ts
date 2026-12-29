@@ -27,7 +27,7 @@ export interface ConversationTurn {
 }
 
 const FLOW_TTL_MS = 5 * 60 * 1000;
-const MAX_TURNS = 6;
+const MAX_TURNS = 10;
 
 export class ConversationState {
   public lastSubject: ConversationSubject = null;

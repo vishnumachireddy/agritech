@@ -129,9 +129,13 @@ const OrderTracking = () => {
   const simulateStatusUpdate = async (newStatus: string) => {
     if (!order) return;
     try {
-      const res = await fetch(`${API_BASE}/orders?id=${order.id}`, {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const res = await fetch(`${API_BASE}/orders?id=${encodeURIComponent(order.id)}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ status: newStatus })
       });
       if (!res.ok) throw new Error("Failed to update status");

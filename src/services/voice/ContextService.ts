@@ -64,14 +64,38 @@ function summarizeRecord(r: any): string {
 
 export class ContextService {
   private screenData: Map<string, { value: any; updatedAt: number }> = new Map();
+  private listeners: Set<(key: string) => void> = new Set();
+
+  public subscribe(listener: (key: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
 
   public setScreenData(key: string, value: ScreenDataPayload | any) {
     this.screenData.set(key, { value, updatedAt: Date.now() });
+    this.listeners.forEach((fn) => {
+      try {
+        fn(key);
+      } catch {
+        // ignore listener error
+      }
+    });
   }
 
   public getScreenData<T = any>(key: string): T | null {
     const entry = this.screenData.get(key);
     return entry ? (entry.value as T) : null;
+  }
+
+  public getFreshScreenData<T = any>(key: string, maxAgeMs = 10 * 60 * 1000): T | null {
+    const entry = this.screenData.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.updatedAt > maxAgeMs) return null;
+    return entry.value as T;
+  }
+
+  public getScreenDataUpdatedAt(key: string): number | null {
+    return this.screenData.get(key)?.updatedAt ?? null;
   }
 
   public getScreenDataAgeMs(key: string): number {
@@ -82,6 +106,13 @@ export class ContextService {
 
   public clearScreenData(key: string) {
     this.screenData.delete(key);
+    this.listeners.forEach((fn) => {
+      try {
+        fn(key);
+      } catch {
+        // ignore
+      }
+    });
   }
 
   public getAllScreenData(): Record<string, any> {
@@ -236,7 +267,13 @@ export class ContextService {
 
     if (activeKey) {
       const data = this.getScreenData<any>(activeKey);
+      const updatedAt = this.getScreenDataUpdatedAt(activeKey);
+      if (updatedAt) {
+        parts.push(`Active screen state updated at: ${new Date(updatedAt).toISOString()}`);
+      }
       if (data) {
+        if (data.activeTab) parts.push(`Active tab: ${data.activeTab}`);
+        if (data.dataSource) parts.push(`Data source: ${data.dataSource}`);
         if (data.filters && Object.keys(data.filters).length > 0) {
           parts.push(`Active filters: ${JSON.stringify(data.filters)}`);
         }
@@ -252,6 +289,76 @@ export class ContextService {
         if (Array.isArray(data.availableActions) && data.availableActions.length > 0) {
           parts.push(`Available actions: ${data.availableActions.join(", ")}`);
         }
+
+        // Module-specific rich state (so EVERY module's exact rendered data is visible to the assistant)
+        if (activeKey === "dashboard") {
+          parts.push(
+            `Farmer Dashboard: region=${data.farmerRegion || "unspecified"}, totalCrops=${data.totalCrops ?? 0}, primaryCrop=${data.primaryCrop || "none"}, secondaryCrop=${data.secondaryCrop || "none"}, expectedYield=${data.expectedYield ?? "not set"}, activeOrders=${data.activeOrders ?? 0}, pendingAlerts=${data.alerts ?? data.pending ?? 0}, revenue=₹${data.revenue ?? 0}, waterSaved=${data.waterSaved ?? "unknown"}.`
+          );
+          if (Array.isArray(data.schemes) && data.schemes.length > 0) {
+            parts.push(`Visible schemes (${data.schemes.length}): ${data.schemes.map((s: any) => s.title || s.name).join(", ")}`);
+          }
+          if (Array.isArray(data.recentOrders) && data.recentOrders.length > 0) {
+            parts.push(`Recent orders:\n${data.recentOrders.map((o: any, i: number) => `${i + 1}. ${summarizeRecord(o)}`).join("\n")}`);
+          }
+        } else if (activeKey === "cropGuidance") {
+          if (data.form) parts.push(`Crop Guidance form inputs: ${JSON.stringify(data.form)}`);
+          if (data.result) parts.push(`Crop Guidance result (${data.activeTab || "tab"}): ${JSON.stringify(data.result).slice(0, 1200)}`);
+          if (data.lastReply) parts.push(`Last AI advisory reply: ${String(data.lastReply).slice(0, 600)}`);
+        } else if (activeKey === "irrigation") {
+          parts.push(
+            `Smart Irrigation: waterAvailability=${data.waterAvailability}, soilMoisture=${data.soilMoisture}%, recommendedWater=${data.recommendedWater}L/cycle, waterSavings=${data.waterSavings}%, nextSchedule=${data.nextSchedule || "6:00 AM Tomorrow"}.`
+          );
+        } else if (activeKey === "fertilizer") {
+          parts.push(`Fertilizer Chat messages=${data.messageCount ?? 0}.`);
+          if (data.lastUserQuestion) parts.push(`Last user question: ${data.lastUserQuestion}`);
+          if (data.lastBotReply) parts.push(`Last advisor reply: ${String(data.lastBotReply).slice(0, 700)}`);
+        } else if (activeKey === "demandSupply") {
+          if (Array.isArray(data.marketDemands) && data.marketDemands.length > 0) {
+            parts.push(`Market demands (${data.marketDemands.length}):\n${data.marketDemands.slice(0, 20).map((d: any, i: number) => `${i + 1}. ${d.crop_name}, req=${d.total_quantity}, committed=${d.total_committed ?? d.fulfilled_quantity ?? 0}, region=${d.region}, status=${d.demand_status}`).join("\n")}`);
+          }
+          if (Array.isArray(data.regions) && data.regions.length > 0) {
+            parts.push(`Regional supply/shortages (${data.regions.length}):\n${data.regions.map((r: any, i: number) => `${i + 1}. ${r.name}: demand=${r.demand}, shortage=${r.shortage ? "YES" : "NO"}, potential=${r.potential}, farmers=${r.farmerCount}`).join("\n")}`);
+          }
+          if (Array.isArray(data.buyers) && data.buyers.length > 0) {
+            parts.push(`Buyers/Producers (${data.buyers.length}):\n${data.buyers.slice(0, 15).map((b: any, i: number) => `${i + 1}. ${b.name} (${b.region}, ${b.crop}, ₹${b.price}/kg, ${b.yield}kg)`).join("\n")}`);
+          }
+        } else if (activeKey === "regionalInsights") {
+          parts.push(`Regional Insights (${data.region}, season=${data.season || "current"}, source=${data.dataSource || "live"}): topCrop=${data.topCrop}, bestProfitCrop=${data.bestProfit}.`);
+          if (Array.isArray(data.sowingData)) parts.push(`Sowing mix: ${data.sowingData.map((s: any) => `${s.name} ${s.value}%`).join(", ")}`);
+          if (Array.isArray(data.profitData)) parts.push(`Avg prices: ${data.profitData.map((p: any) => `${p.name} ₹${p.value}/kg`).join(", ")}`);
+        } else if (activeKey === "agriChrono") {
+          parts.push(
+            `AgriChrono Crop Timeline: crop=${data.selectedCrop}, region=${data.region}, sowingDate=${data.sowingDate}, expectedHarvestDate=${data.expectedHarvestDate || "not calculated"}, daysElapsed=${data.daysElapsed ?? "N/A"}, totalDurationDays=${data.totalDurationDays ?? "N/A"}, currentStage=${data.currentStage || "standby"}, progress=${data.currentProgress ?? 0}%.`
+          );
+          if (Array.isArray(data.stages)) {
+            parts.push(`Growth stages: ${data.stages.map((s: any) => `${s.title} (${s.durationDays}d${s.startDate ? `, ${s.startDate}` : ""})`).join(" -> ")}`);
+          }
+        } else if (activeKey === "bulkOrders") {
+          if (Array.isArray(data.contracts) && data.contracts.length > 0) {
+            parts.push(`Bulk contracts (${data.contracts.length}):\n${data.contracts.slice(0, 20).map((c: any, i: number) => `${i + 1}. ${c.crop_name}, req=${c.quantity_required}${c.unit || "kg"}, fulfilled=${c.fulfilled_quantity}, remaining=${c.remaining_quantity}, progress=${c.progress_percentage ?? c.progress_pct ?? 0}%, status=${c.status}`).join("\n")}`);
+          }
+        } else if (activeKey === "demandTrends") {
+          if (Array.isArray(data.priceTrends) && data.priceTrends.length > 0) {
+            parts.push(`Price trends: ${data.priceTrends.slice(-10).map((p: any) => `${p.date}: ₹${p.avg_price}/kg`).join(", ")}`);
+          }
+          if (Array.isArray(data.demandCrops) && data.demandCrops.length > 0) {
+            parts.push(`High demand crops: ${data.demandCrops.map((c: any) => `${c.crop} (${c.count} orders, ${c.level})`).join(", ")}`);
+          }
+        } else if (activeKey === "traceability") {
+          if (data.selectedItem) {
+            const t = data.selectedItem;
+            parts.push(`Traceability batch: crop=${t.crop_name}, sowing=${t.sowing_date || "N/A"}, harvest=${t.harvest_date || "N/A"}, packaging=${t.packaging_date || "N/A"}, farm=${t.farm_location || "N/A"}, soil=${t.soil_type || "N/A"}, fertilizer=${t.fertilizer_used || "N/A"}, pesticide=${t.pesticide_used || "N/A"}, certification=${t.certification_type || "None"}`);
+          }
+        } else if (activeKey === "orderTracking") {
+          if (data.selectedItem) {
+            const o = data.selectedItem;
+            parts.push(`Tracked order #${String(o.id || "").slice(0, 8)}: crop=${o.crop_name}, qty=${o.quantity}kg, total=₹${o.total_price}, status=${o.status}, farmer=${o.farmer_name || "N/A"}, trackingCoords=${data.tracking ? `${data.tracking.current_latitude},${data.tracking.current_longitude}` : "not live"}`);
+          }
+        } else if (activeKey === "profile") {
+          parts.push(`Profile: role=${data.role}, name=${data.fullName}, region=${data.region}, primaryCrops=${data.primaryCrops}, landArea=${data.landArea}, soilType=${data.soilType}, irrigationType=${data.irrigationType}, totalYield=${data.totalYield ?? "not set"}.`);
+        }
+
         if (Array.isArray(data.allRecords)) {
           const visLen = Array.isArray(data.visibleRecords) ? data.visibleRecords.length : data.allRecords.length;
           parts.push(`Records on screen: showing ${visLen} visible of ${data.allRecords.length} total.`);
@@ -280,7 +387,7 @@ export class ContextService {
       }
     }
 
-    const weather = this.getScreenData("weather");
+    const weather = this.getFreshScreenData("weather", 15 * 60 * 1000);
     if (weather?.current) {
       const loc = weather.location?.formatted_location || weather.location?.name || "Unknown location";
       parts.push(
@@ -288,17 +395,20 @@ export class ContextService {
       );
     }
 
-    const dashboard = this.getScreenData("dashboard");
+    const dashboard = activeKey !== "dashboard" ? this.getFreshScreenData("dashboard", 10 * 60 * 1000) : null;
     if (dashboard) {
       parts.push(
-        `Farmer Dashboard KPIs: ${dashboard.totalCrops ?? 0} crops, ${dashboard.activeOrders ?? 0} active orders (${dashboard.pending ?? 0} pending), ₹${dashboard.revenue ?? 0} delivered revenue.`
+        `Farmer Dashboard KPIs: ${dashboard.totalCrops ?? 0} crops, expectedYield=${dashboard.expectedYield ?? "not set"}, ${dashboard.activeOrders ?? 0} active orders (${dashboard.alerts ?? dashboard.pending ?? 0} pending), ₹${dashboard.revenue ?? 0} delivered revenue.`
       );
     }
 
-    const scan = this.getScreenData("cropScan");
+    const scan = this.getFreshScreenData("cropScan", 30 * 60 * 1000);
     if (scan?.disease) {
+      const sym = Array.isArray(scan.symptoms) ? scan.symptoms.join("; ") : scan.symptoms || "";
+      const treat = scan.treatment || (Array.isArray(scan.recommendations) ? scan.recommendations.join("; ") : scan.recommendations || "");
+      const prev = scan.prevention || "";
       parts.push(
-        `Crop Scan Result: disease=${scan.disease}, confidence=${scan.confidence}%, severity=${scan.severity}${scan.crop ? `, crop=${scan.crop}` : ""}${scan.recommendations ? `, recommendations=${Array.isArray(scan.recommendations) ? scan.recommendations.join("; ") : scan.recommendations}` : ""}.`
+        `Crop Scan Result: disease=${scan.disease}, confidence=${scan.confidence}%, severity=${scan.severity}${scan.crop ? `, crop=${scan.crop}` : ""}${sym ? `, symptoms=${sym}` : ""}${treat ? `, treatment=${treat}` : ""}${prev ? `, prevention=${prev}` : ""}.`
       );
     } else if (scan?.scanStatus) {
       parts.push(`Crop Scan Status: ${scan.scanStatus}`);
@@ -309,7 +419,7 @@ export class ContextService {
       parts.push(`Visible headings: ${landmarks.headings.join(" | ")}`);
     }
     if (landmarks.visibleSummary) {
-      parts.push(`Visible page text: ${landmarks.visibleSummary.slice(0, 1400)}`);
+      parts.push(`Visible page text: ${landmarks.visibleSummary.slice(0, 1800)}`);
     }
 
     return scrubSensitive(parts.join("\n"));
@@ -357,22 +467,63 @@ export class ContextService {
     }
 
     if (pathname.startsWith("/farmer/dashboard") && d) {
+      const yieldStr = d.expectedYield ? (language === "te" ? `, ఆశించిన దిగుబడి ${d.expectedYield} kg` : `, expected yield ${d.expectedYield} kg`) : "";
       if (language === "te") {
-        return `మీ డ్యాష్‌బోర్డ్‌లో ప్రస్తుతం ${d.totalCrops ?? 0} పంటలు, ${d.activeOrders ?? 0} యాక్టివ్ ఆర్డర్లు (${d.pending ?? 0} పెండింగ్‌లో ఉన్నాయి), మరియు ₹${Number(d.revenue || 0).toLocaleString("en-IN")} ఆదాయం కనిపిస్తున్నాయి.`;
+        return `మీ డ్యాష్‌బోర్డ్‌లో ప్రస్తుతం ${d.totalCrops ?? 0} పంటలు, ${d.activeOrders ?? 0} యాక్టివ్ ఆర్డర్లు (${d.alerts ?? d.pending ?? 0} పెండింగ్‌లో ఉన్నాయి), ₹${Number(d.revenue || 0).toLocaleString("en-IN")} ఆదాయం${yieldStr} కనిపిస్తున్నాయి.`;
       }
-      return `Your Dashboard currently shows ${d.totalCrops ?? 0} registered crops, ${d.activeOrders ?? 0} active orders (${d.pending ?? 0} awaiting review), and ₹${Number(d.revenue || 0).toLocaleString("en-IN")} delivered revenue.`;
+      return `Your Dashboard currently shows ${d.totalCrops ?? 0} registered crops, ${d.activeOrders ?? 0} active orders (${d.alerts ?? d.pending ?? 0} awaiting review), and ₹${Number(d.revenue || 0).toLocaleString("en-IN")} delivered revenue${yieldStr}.`;
     }
 
     if (pathname.startsWith("/farmer/crop-scanner") && d) {
       if (d.disease) {
+        const treat = d.treatment || (Array.isArray(d.recommendations) ? d.recommendations.join("; ") : "");
         if (language === "te") {
-          return `మీ స్కాన్ ఫలితం: ${d.disease} వ్యాధి గుర్తించబడింది. తీవ్రత ${d.severity}, నమ్మకం ${d.confidence} శాతం.`;
+          return `మీ స్కాన్ ఫలితం: ${d.disease} వ్యాధి గుర్తించబడింది. తీవ్రత ${d.severity}, నమ్మకం ${d.confidence} శాతం.${treat ? ` చికిత్స: ${treat}.` : ""}`;
         }
-        return `Your Crop Scanner screen shows a diagnosis of ${d.disease} with ${d.confidence}% confidence and ${d.severity} severity.`;
+        return `Your Crop Scanner screen shows a diagnosis of ${d.disease} with ${d.confidence}% confidence and ${d.severity} severity.${treat ? ` Treatment: ${treat}.` : ""}`;
       }
       return language === "te"
         ? `పంట స్కానర్ సిద్ధంగా ఉంది (స్థితి: ${d.scanStatus || "చిత్రం ఇంకా అప్‌లోడ్ చేయలేదు"}). ఆకు ఫోటో అప్‌లోడ్ చేసి స్కాన్ చేయండి.`
         : `The Crop Scanner is ready (status: ${d.scanStatus || "no image scanned yet"}). Upload or capture a leaf photo to run a diagnosis.`;
+    }
+
+    if (pathname.startsWith("/farmer/crop-guidance") && d) {
+      const r = d.result;
+      if (r?.recommended_crop) {
+        const conf = typeof r.confidence_score === "number" ? `${(r.confidence_score * 100).toFixed(1)}%` : "";
+        return language === "te"
+          ? `పంట సలహా ఫలితం: సిఫార్సు చేయబడిన పంట ${r.recommended_crop}${conf ? ` (నమ్మకం ${conf})` : ""}.`
+          : `On Crop Guidance (${d.activeTab || "recommendation"}), the recommended crop is ${r.recommended_crop}${conf ? ` (${conf} confidence)` : ""}.`;
+      }
+      if (r?.net_profit !== undefined) {
+        return language === "te"
+          ? `లాభం అంచనా: ఆదాయం ₹${r.expected_revenue}, ఖర్చు ₹${r.estimated_cost}, నికర లాభం ₹${r.net_profit}.`
+          : `On Profit Estimation: expected revenue ₹${r.expected_revenue}, estimated cost ₹${r.estimated_cost}, net profit ₹${r.net_profit}.`;
+      }
+      if (r?.predicted_ph !== undefined) {
+        return language === "te"
+          ? `నేల విశ్లేషణ: N=${r.predicted_nitrogen}, P=${r.predicted_phosphorus}, K=${r.predicted_potassium}, pH=${r.predicted_ph}.`
+          : `On Soil Analysis: estimated N=${r.predicted_nitrogen}, P=${r.predicted_phosphorus}, K=${r.predicted_potassium}, pH=${r.predicted_ph}.`;
+      }
+      if (r?.recommendation) {
+        return language === "te"
+          ? `మార్కెట్ వ్యూహం: ${r.recommendation}, అంచనా ధర ₹${r.future_price_prediction}.`
+          : `On Market Strategy: ${r.recommendation}, projected price ₹${r.future_price_prediction}/kg.`;
+      }
+    }
+
+    if (pathname.startsWith("/agri-chrono") && d) {
+      if (language === "te") {
+        return `అగ్రి క్రోనో టైమ్‌లైన్: పంట ${d.selectedCrop}, విత్తిన తేదీ ${d.sowingDate}${d.expectedHarvestDate ? `, అంచనా కోత తేదీ ${d.expectedHarvestDate}` : ""}, ప్రస్తుత దశ ${d.currentStage || "సిద్ధంగా ఉంది"}.`;
+      }
+      return `AgriChrono timeline: ${d.selectedCrop}, sown on ${d.sowingDate}${d.expectedHarvestDate ? `, expected harvest ${d.expectedHarvestDate}` : ""}, current stage: ${d.currentStage || "standby"} (${d.currentProgress ?? 0}% complete).`;
+    }
+
+    if (pathname.startsWith("/farmer/irrigation") && d) {
+      if (language === "te") {
+        return `స్మార్ట్ నీటిపారుదల: నేల తేమ ${d.soilMoisture}%, సిఫార్సు చేసిన నీరు ${d.recommendedWater} లీటర్లు, నీటి ఆదా ${d.waterSavings}%.`;
+      }
+      return `Smart Irrigation shows soil moisture at ${d.soilMoisture}%, recommended water ${d.recommendedWater}L per cycle, and ${d.waterSavings}% water savings.`;
     }
 
     if ((pathname.startsWith("/farmer/spray-booking") || pathname.startsWith("/provider/spray-bookings")) && d) {
