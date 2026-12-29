@@ -1,10 +1,11 @@
-// Hybrid Neural + Browser SpeechSynthesis Service for AgroSmart AI
-// Guarantees natural, human-like Telugu ('te-IN-ShrutiNeural') and Indian English playback:
-// - Uses backend Neural TTS (/api/voice/tts via edge-tts) FIRST for Telugu so users on
-//   Windows/Chrome/Firefox/Safari hear fluent Telugu even without an OS Telugu voice pack!
-// - Falls back cleanly to native browser te-IN voices only if backend TTS is unreachable.
-// - Never assigns an English voice engine to Telugu Unicode text.
-// - Splits long browser-TTS replies into sentence chunks and deduplicates rapid speak() calls.
+// Native-First Web Speech API + Free Edge TTS Fallback Service for AgroSmart AI
+// - English: preserves native browser Web Speech API ('en-IN' natural/local -> 'en') unchanged,
+//   with free backend Edge TTS ('en-IN-NeerjaNeural') only if no browser voice exists.
+// - Telugu: checks native browser speechSynthesis.getVoices() for an actual 'te-IN' voice FIRST.
+//   If none is installed (or native playback errors), automatically falls back to the existing
+//   free backend Edge TTS endpoint (/api/voice/tts -> 'te-IN-ShrutiNeural' / 'te-IN-MohanNeural').
+// - Never assigns an English voice to Telugu text (strictly excludes English voices like Neerja).
+// - Never fails silently: emits clear bilingual error messages via callbacks.onError.
 
 import { API_BASE } from "@/config";
 
@@ -13,6 +14,11 @@ export interface SpeechSynthesisCallbacks {
   onEnd: () => void;
   onError: (error: string) => void;
 }
+
+export type TtsEngineUsed = "native" | "edge_tts" | null;
+
+const TELUGU_UNAVAILABLE_ERR =
+  "తెలుగు వాయిస్ అందుబాటులో లేదు: ఈ బ్రౌజర్/డివైస్‌లో తెలుగు (te-IN) స్పీచ్ వాయిస్ ఇన్‌స్టాల్ కాలేదు మరియు Edge TTS ఫాల్‌బ్యాక్ సేవ అందుబాటులో లేదు. / Telugu speech voice (te-IN) is unavailable on this device/browser and the fallback Edge TTS service could not be reached.";
 
 export class SpeechSynthesisService {
   private synth: SpeechSynthesis | null = null;
@@ -23,7 +29,9 @@ export class SpeechSynthesisService {
   private voices: SpeechSynthesisVoice[] = [];
   private isMuted = false;
   private isPlaying = false;
-  private serverTtsAvailable = true; // optimistic until /api/voice/capabilities reports false
+  private serverTtsAvailable = true; // refreshed from GET /api/voice/capabilities
+  private lastEngineUsed: TtsEngineUsed = null;
+  private lastTtsError: string | null = null;
   private chunkQueue: string[] = [];
   private activeSessionId = 0;
   private lastSpokenText = "";
@@ -49,6 +57,14 @@ export class SpeechSynthesisService {
     return this.serverTtsAvailable;
   }
 
+  public getLastEngineUsed(): TtsEngineUsed {
+    return this.lastEngineUsed;
+  }
+
+  public getLastError(): string | null {
+    return this.lastTtsError;
+  }
+
   private loadVoices(): SpeechSynthesisVoice[] {
     if (!this.synth) return [];
     const list = this.synth.getVoices();
@@ -56,6 +72,10 @@ export class SpeechSynthesisService {
       this.voices = list;
     }
     return this.voices;
+  }
+
+  public getAvailableVoices(): SpeechSynthesisVoice[] {
+    return [...this.loadVoices()];
   }
 
   public setCallbacks(callbacks: Partial<SpeechSynthesisCallbacks>) {
@@ -69,24 +89,12 @@ export class SpeechSynthesisService {
     );
   }
 
-  private hasNativeTeluguVoice(): boolean {
-    const voices = this.loadVoices();
-    return voices.some((v) => {
-      const lang = (v.lang || "").toLowerCase();
-      const name = (v.name || "").toLowerCase();
-      return (
-        lang.startsWith("te") ||
-        name.includes("telugu") ||
-        name.includes("తెలుగు") ||
-        name.includes("shruti") ||
-        name.includes("mohan") ||
-        name.includes("neeraja")
-      );
-    });
+  public hasNativeTeluguVoice(): boolean {
+    return this.getBestVoice("te") !== null;
   }
 
   public hasTeluguVoice(): boolean {
-    return this.serverTtsAvailable || this.hasNativeTeluguVoice();
+    return this.hasNativeTeluguVoice() || this.serverTtsAvailable;
   }
 
   public getTeluguVoiceName(): string | null {
@@ -111,28 +119,32 @@ export class SpeechSynthesisService {
     return this.isMuted;
   }
 
+  private isTeluguVoice(v: SpeechSynthesisVoice): boolean {
+    const l = (v.lang || "").toLowerCase();
+    const n = (v.name || "").toLowerCase();
+    // Explicitly reject any English-tagged voice even if its name looks similar
+    if (l.startsWith("en")) return false;
+    return (
+      l.startsWith("te") ||
+      n.includes("telugu") ||
+      n.includes("తెలుగు") ||
+      n.includes("shruti") ||
+      n.includes("mohan")
+    );
+  }
+
   private getBestVoice(lang: "en" | "te"): SpeechSynthesisVoice | null {
     const voices = this.loadVoices();
 
     if (lang === "te") {
-      // Strictly match Telugu voices — NEVER substitute an en-IN voice for Telugu script
-      const teVoices = voices.filter((v) => {
-        const l = (v.lang || "").toLowerCase();
-        const n = (v.name || "").toLowerCase();
-        return (
-          l.startsWith("te") ||
-          n.includes("telugu") ||
-          n.includes("తెలుగు") ||
-          n.includes("shruti") ||
-          n.includes("mohan") ||
-          n.includes("neeraja")
-        );
-      });
+      // Strictly match actual Telugu voices — NEVER substitute an English voice for Telugu text
+      const teVoices = voices.filter((v) => this.isTeluguVoice(v));
       if (teVoices.length === 0) return null;
       const neural = teVoices.find((v) => /natural|neural|online|google/i.test(v.name || ""));
       return neural || teVoices[0];
     }
 
+    // Existing English voice priority preserved unchanged
     const indianNatural = voices.find(
       (v) =>
         (v.lang || "").toLowerCase().includes("en-in") &&
@@ -206,14 +218,22 @@ export class SpeechSynthesisService {
     return chunks.length > 0 ? chunks : [text.slice(0, maxLen)];
   }
 
+  private reportFailure(message: string, onFinish?: () => void) {
+    this.lastTtsError = message;
+    this.isPlaying = false;
+    this.callbacks.onError?.(message);
+    this.callbacks.onEnd?.();
+    onFinish?.();
+  }
+
   private async playServerTts(
     text: string,
     lang: "en" | "te",
     sessionId: number,
     onFinish?: () => void
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; error?: string }> {
     if (typeof window === "undefined" || typeof fetch === "undefined" || typeof Audio === "undefined") {
-      return false;
+      return { ok: false, error: "Audio playback is unavailable in this environment." };
     }
 
     const controller = new AbortController();
@@ -229,20 +249,25 @@ export class SpeechSynthesisService {
       });
       clearTimeout(tid);
       if (sessionId !== this.activeSessionId || this.isMuted) {
-        return true; // cancelled deliberately
+        return { ok: true }; // cancelled deliberately
       }
       if (!res.ok) {
-        return false;
+        return { ok: false, error: `Edge TTS server returned HTTP ${res.status}.` };
       }
       const blob = await res.blob();
-      if (!blob || blob.size === 0 || sessionId !== this.activeSessionId || this.isMuted) {
-        return false;
+      if (!blob || blob.size === 0) {
+        return { ok: false, error: "Edge TTS returned empty audio." };
+      }
+      if (sessionId !== this.activeSessionId || this.isMuted) {
+        return { ok: true };
       }
 
       const url = URL.createObjectURL(blob);
       this.currentObjectUrl = url;
       const audio = new Audio(url);
       this.currentAudio = audio;
+      this.lastEngineUsed = "edge_tts";
+      this.lastTtsError = null;
 
       this.isPlaying = true;
       this.callbacks.onStart?.();
@@ -258,17 +283,30 @@ export class SpeechSynthesisService {
       audio.onerror = () => {
         if (sessionId !== this.activeSessionId) return;
         this.cleanupAudio();
-        this.isPlaying = false;
-        this.callbacks.onEnd?.();
-        onFinish?.();
+        this.reportFailure(
+          lang === "te"
+            ? "తెలుగు ఆడియో ప్లేబ్యాక్ విఫలమైంది. / Telugu audio playback failed in this browser."
+            : "Audio playback failed in this browser.",
+          onFinish
+        );
       };
 
       await audio.play();
-      return true;
-    } catch {
+      return { ok: true };
+    } catch (err: any) {
       clearTimeout(tid);
       this.cleanupAudio();
-      return false;
+      if (sessionId !== this.activeSessionId || this.isMuted) {
+        return { ok: true };
+      }
+      const errName = err?.name || "";
+      const errMsg =
+        errName === "AbortError"
+          ? "Edge TTS request timed out."
+          : errName === "NotAllowedError"
+          ? "Browser blocked audio autoplay. Click the Repeat button to hear the response."
+          : err?.message || "Could not reach Edge TTS service.";
+      return { ok: false, error: errMsg };
     } finally {
       if (this.activeAbortController === controller) {
         this.activeAbortController = null;
@@ -279,23 +317,25 @@ export class SpeechSynthesisService {
   private playBrowserTts(
     cleanText: string,
     effectiveLang: "en" | "te",
+    voice: SpeechSynthesisVoice,
     sessionId: number,
-    onFinish?: () => void
+    onFinish?: () => void,
+    onRuntimeError?: () => void
   ): boolean {
     if (!this.synth) {
-      onFinish?.();
+      this.reportFailure("Browser speech synthesis is unavailable.", onFinish);
       return false;
     }
-    const voice = this.getBestVoice(effectiveLang);
-    // Never substitute an English voice to read Telugu script aloud
-    if (effectiveLang === "te" && !voice) {
-      this.isPlaying = false;
-      this.callbacks.onEnd?.();
-      onFinish?.();
+
+    // Double-check we never pass an English voice for Telugu text
+    if (effectiveLang === "te" && !this.isTeluguVoice(voice)) {
+      onRuntimeError?.();
       return false;
     }
 
     this.chunkQueue = this.chunkText(cleanText, effectiveLang === "te" ? 160 : 210);
+    this.lastEngineUsed = "native";
+    this.lastTtsError = null;
     this.isPlaying = true;
     this.callbacks.onStart?.();
 
@@ -317,8 +357,8 @@ export class SpeechSynthesisService {
 
       try {
         const utterance = new SpeechSynthesisUtterance(chunk);
-        if (voice) utterance.voice = voice;
-        utterance.lang = effectiveLang === "te" ? "te-IN" : "en-IN";
+        utterance.voice = voice;
+        utterance.lang = effectiveLang === "te" ? "te-IN" : voice.lang || "en-IN";
         utterance.rate = effectiveLang === "te" ? 0.92 : 0.98;
         utterance.pitch = 1.0;
 
@@ -333,20 +373,30 @@ export class SpeechSynthesisService {
           this.currentUtterance = null;
           if (e.error !== "canceled" && e.error !== "interrupted") {
             console.warn("SpeechSynthesis error:", e.error);
-            this.callbacks.onError?.(e.error);
-            this.isPlaying = false;
-            this.callbacks.onEnd?.();
-            onFinish?.();
+            if (onRuntimeError) {
+              this.isPlaying = false;
+              onRuntimeError();
+            } else {
+              this.reportFailure(
+                effectiveLang === "te"
+                  ? `తెలుగు వాయిస్ ప్లేబ్యాక్ లోపం (${e.error}).`
+                  : `Speech playback error (${e.error}).`,
+                onFinish
+              );
+            }
           }
         };
 
         this.currentUtterance = utterance;
         this.synth.speak(utterance);
-      } catch (e) {
+      } catch (e: any) {
         console.error("SpeechSynthesis speak exception:", e);
-        this.isPlaying = false;
-        this.callbacks.onEnd?.();
-        onFinish?.();
+        if (onRuntimeError) {
+          this.isPlaying = false;
+          onRuntimeError();
+        } else {
+          this.reportFailure(e?.message || "Speech synthesis failed.", onFinish);
+        }
       }
     };
 
@@ -378,43 +428,59 @@ export class SpeechSynthesisService {
     this.lastSpokenText = text;
     this.lastSpokenLang = effectiveLang;
     this.lastSpokenAt = now;
+    this.lastTtsError = null;
 
     const cleanText = this.sanitizeForSpeech(text, effectiveLang);
+    const nativeVoice = this.getBestVoice(effectiveLang);
 
-    // For Telugu, ALWAYS try backend Neural TTS (te-IN-ShrutiNeural) first so Windows/desktop Chrome
-    // without local Telugu voice packs still speaks real fluent Telugu!
-    if (effectiveLang === "te" && this.serverTtsAvailable) {
-      this.isPlaying = true;
-      this.callbacks.onStart?.();
-      void this.playServerTts(cleanText, "te", sessionId, onFinish).then((ok) => {
-        if (!ok && sessionId === this.activeSessionId && !this.isMuted) {
-          this.isPlaying = false;
-          this.playBrowserTts(cleanText, "te", sessionId, onFinish);
+    // Option 2 (Telugu): Check native te-IN Web Speech API FIRST.
+    // If unavailable (or if native playback fails at runtime), automatically fall back
+    // to the free backend Edge TTS endpoint (te-IN-ShrutiNeural).
+    // NEVER fall back to an English voice for Telugu text.
+    if (effectiveLang === "te") {
+      const triggerEdgeFallback = () => {
+        if (sessionId !== this.activeSessionId || this.isMuted) return;
+        if (!this.serverTtsAvailable) {
+          this.reportFailure(TELUGU_UNAVAILABLE_ERR, onFinish);
+          return;
         }
-      });
-      return true;
+        this.isPlaying = true;
+        this.callbacks.onStart?.();
+        void this.playServerTts(cleanText, "te", sessionId, onFinish).then((res) => {
+          if (!res.ok && sessionId === this.activeSessionId && !this.isMuted) {
+            this.reportFailure(
+              `${TELUGU_UNAVAILABLE_ERR}${res.error ? ` (${res.error})` : ""}`,
+              onFinish
+            );
+          }
+        });
+      };
+
+      if (nativeVoice && this.synth) {
+        return this.playBrowserTts(cleanText, "te", nativeVoice, sessionId, onFinish, triggerEdgeFallback);
+      }
+
+      triggerEdgeFallback();
+      return this.serverTtsAvailable;
     }
 
-    // For English, prefer native en-IN voice for instant 0ms response; use backend neural TTS if absent.
-    const browserVoice = this.getBestVoice(effectiveLang);
-    if (browserVoice && this.synth) {
-      return this.playBrowserTts(cleanText, effectiveLang, sessionId, onFinish);
+    // English: keep existing native browser speechSynthesis functionality unchanged
+    if (nativeVoice && this.synth) {
+      return this.playBrowserTts(cleanText, "en", nativeVoice, sessionId, onFinish);
     }
 
     if (this.serverTtsAvailable) {
       this.isPlaying = true;
       this.callbacks.onStart?.();
-      void this.playServerTts(cleanText, effectiveLang, sessionId, onFinish).then((ok) => {
-        if (!ok && sessionId === this.activeSessionId) {
-          this.isPlaying = false;
-          this.callbacks.onEnd?.();
-          onFinish?.();
+      void this.playServerTts(cleanText, "en", sessionId, onFinish).then((res) => {
+        if (!res.ok && sessionId === this.activeSessionId && !this.isMuted) {
+          this.reportFailure(res.error || "English speech synthesis is unavailable.", onFinish);
         }
       });
       return true;
     }
 
-    onFinish?.();
+    this.reportFailure("No compatible speech synthesis voice is available on this device/browser.", onFinish);
     return false;
   }
 

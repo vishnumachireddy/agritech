@@ -27,6 +27,7 @@ describe("Bilingual Telugu + English Voice & Live Screen Sync", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("answers Telugu tomato price question directly from live market screen data in Telugu", async () => {
@@ -205,28 +206,93 @@ describe("Bilingual Telugu + English Voice & Live Screen Sync", () => {
     expect(livePrice.data[0].price).toBe(68);
   });
 
-  it("uses Neural Telugu TTS when enabled and never picks an English voice for Telugu script", () => {
-    const fakeEnglishOnly = [{ name: "Microsoft David - English (US)", lang: "en-US" }] as unknown as SpeechSynthesisVoice[];
+  it("uses native te-IN voice FIRST, falls back to free Edge TTS when absent, excludes English Neerja, and reports clear errors without silent failure", async () => {
+    const createdUtterances: any[] = [];
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      class MockUtterance {
+        text: string;
+        lang = "";
+        voice: any = null;
+        rate = 1;
+        pitch = 1;
+        onend: (() => void) | null = null;
+        onerror: ((e: any) => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+          createdUtterances.push(this);
+        }
+      }
+    );
+
+    const fakeEnglishOnly = [
+      { name: "Microsoft David - English (US)", lang: "en-US" },
+      { name: "Microsoft Neerja - English (India)", lang: "en-IN" },
+    ] as unknown as SpeechSynthesisVoice[];
+    const speakSpy = vi.fn();
+    const cancelSpy = vi.fn();
     (speechSynthesisService as any).voices = fakeEnglishOnly;
-    (speechSynthesisService as any).synth = { getVoices: () => fakeEnglishOnly };
+    (speechSynthesisService as any).synth = { getVoices: () => fakeEnglishOnly, speak: speakSpy, cancel: cancelSpy };
 
-    speechSynthesisService.setServerTtsAvailable(true);
-    expect(speechSynthesisService.hasTeluguVoice()).toBe(true);
-    expect(speechSynthesisService.getTeluguVoiceName()).toBe("te-IN-ShrutiNeural");
+    // English-tagged Neerja MUST NEVER be mistaken for a Telugu voice
+    expect(speechSynthesisService.hasNativeTeluguVoice()).toBe(false);
 
+    // 1. Both native & server unavailable -> explicit error callback (NO silent failure, NO English fallback)
+    const errors: string[] = [];
+    speechSynthesisService.setCallbacks({ onError: (msg) => errors.push(msg), onStart: () => {}, onEnd: () => {} });
     speechSynthesisService.setServerTtsAvailable(false);
     expect(speechSynthesisService.hasTeluguVoice()).toBe(false);
     expect(speechSynthesisService.getTeluguVoiceName()).toBeNull();
+    const failedOk = speechSynthesisService.speak("ఈరోజు టమాటా ధర ₹55.", "te", undefined, { force: true });
+    expect(failedOk).toBe(false);
+    expect(speakSpy).not.toHaveBeenCalled();
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    expect(errors[0]).toMatch(/te-IN/);
 
+    // 2. Native absent + free Edge TTS available -> automatically calls /api/voice/tts (te-IN)
+    speechSynthesisService.setServerTtsAvailable(true);
+    expect(speechSynthesisService.hasTeluguVoice()).toBe(true);
+    expect(speechSynthesisService.getTeluguVoiceName()).toBe("te-IN-ShrutiNeural");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(new Uint8Array(1024), { status: 200, headers: { "Content-Type": "audio/mpeg" } })
+    );
+    const edgeOk = speechSynthesisService.speak("ఈరోజు టమాటా ధర ₹55.", "te", undefined, { force: true });
+    expect(edgeOk).toBe(true);
+    expect(speakSpy).not.toHaveBeenCalled(); // English voice still never used!
+    expect(String(fetchSpy.mock.calls[0][0])).toContain("/voice/tts");
+
+    // 3. Native te-IN voice present -> MUST prefer native Web Speech API FIRST (no server call!)
     const fakeWithTelugu = [
       ...fakeEnglishOnly,
       { name: "Microsoft Shruti Online (Natural) - Telugu (India)", lang: "te-IN" },
     ] as unknown as SpeechSynthesisVoice[];
     (speechSynthesisService as any).voices = fakeWithTelugu;
-    (speechSynthesisService as any).synth = { getVoices: () => fakeWithTelugu };
-
-    expect(speechSynthesisService.hasTeluguVoice()).toBe(true);
+    (speechSynthesisService as any).synth = { getVoices: () => fakeWithTelugu, speak: speakSpy, cancel: cancelSpy };
+    expect(speechSynthesisService.hasNativeTeluguVoice()).toBe(true);
     expect(speechSynthesisService.getTeluguVoiceName()).toContain("Shruti");
+    const prevFetchCount = fetchSpy.mock.calls.length;
+    const nativeOk = speechSynthesisService.speak("నమస్కారం రైతు మిత్రమా.", "te", undefined, { force: true });
+    expect(nativeOk).toBe(true);
+    expect(speakSpy).toHaveBeenCalledTimes(1);
+    expect(createdUtterances[0].lang).toBe("te-IN");
+    expect(createdUtterances[0].voice.lang).toBe("te-IN");
+    expect(speechSynthesisService.getLastEngineUsed()).toBe("native");
+    expect(fetchSpy.mock.calls.length).toBe(prevFetchCount);
+
+    // 3b. Native te-IN runtime playback error -> MUST automatically fall back to free Edge TTS (/api/voice/tts)
+    createdUtterances[0].onerror?.({ error: "synthesis-failed" });
+    expect(fetchSpy.mock.calls.length).toBe(prevFetchCount + 1);
+    expect(String(fetchSpy.mock.calls[prevFetchCount][0])).toContain("/voice/tts");
+    expect(String(fetchSpy.mock.calls[prevFetchCount][1]?.body)).toContain('"language":"te"');
+
+    // 4. English continues using native browser voice unchanged
+    const fetchCountBeforeEn = fetchSpy.mock.calls.length;
+    const enOk = speechSynthesisService.speak("Today tomato price is 55 rupees per kg.", "en", undefined, { force: true });
+    expect(enOk).toBe(true);
+    expect(speakSpy).toHaveBeenCalledTimes(2);
+    expect(createdUtterances[1].voice.lang).toBe("en-IN");
+    expect(speechSynthesisService.getLastEngineUsed()).toBe("native");
+    expect(fetchSpy.mock.calls.length).toBe(fetchCountBeforeEn);
   });
 
   it("switches Demand & Supply internal tabs via English and Telugu voice commands", async () => {

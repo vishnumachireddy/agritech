@@ -192,6 +192,7 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     speechSynthesisService.setCallbacks({
       onStart: () => {
         setIsSpeaking(true);
+        setError(null);
         setAssistantStatus((prev) =>
           prev === "awaiting_confirmation" || prev === "awaiting_details" ? prev : "speaking"
         );
@@ -213,9 +214,12 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
           }, 650);
         }
       },
-      onError: () => {
+      onError: (ttsErr: string) => {
         setIsSpeaking(false);
         setAssistantStatus((prev) => (prev === "speaking" ? "idle" : prev));
+        if (ttsErr) {
+          setError(ttsErr);
+        }
       },
     });
 
