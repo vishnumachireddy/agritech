@@ -12,6 +12,14 @@ export type ConversationSubject =
   | "scan"
   | "logistics"
   | "farmers"
+  | "demand_supply"
+  | "buyers"
+  | "regions"
+  | "regional_insights"
+  | "irrigation"
+  | "agri_chrono"
+  | "dashboard"
+  | "fertilizer"
   | null;
 
 export interface ActiveSlotFlow {
@@ -37,11 +45,35 @@ export class ConversationState {
   public lastOrders: any[] = [];
   public lastBulkOrders: any[] = [];
   public lastSchemes: any[] = [];
+  public lastRecords: any[] = [];
+  public lastDatasetLabel: string = "";
+  public lastModuleKey: string | null = null;
+  public lastUpdatedAt: number = 0;
+  public lastReplyEn: string = "";
+  public lastReplyTe: string = "";
   public selectedEntity: { type: string; item: any; index?: number } | null = null;
   public activeSlotFlow: ActiveSlotFlow | null = null;
   public recentTurns: ConversationTurn[] = [];
   public languageLock: "en" | "te" | null = null;
   public pendingLanguageQuestion: boolean = false;
+
+  public recordDataset(
+    subject: ConversationSubject,
+    label: string,
+    records: any[],
+    moduleKey?: string | null
+  ) {
+    this.lastSubject = subject;
+    this.lastDatasetLabel = label;
+    this.lastRecords = Array.isArray(records) ? records : [];
+    this.lastModuleKey = moduleKey ?? null;
+    this.lastUpdatedAt = Date.now();
+  }
+
+  public recordLastAnswer(en: string, te: string) {
+    this.lastReplyEn = en;
+    this.lastReplyTe = te;
+  }
 
   public addTurn(role: "user" | "assistant", text: string) {
     const trimmed = text.trim();
@@ -91,6 +123,12 @@ export class ConversationState {
     this.lastOrders = [];
     this.lastBulkOrders = [];
     this.lastSchemes = [];
+    this.lastRecords = [];
+    this.lastDatasetLabel = "";
+    this.lastModuleKey = null;
+    this.lastUpdatedAt = 0;
+    this.lastReplyEn = "";
+    this.lastReplyTe = "";
     this.selectedEntity = null;
     this.activeSlotFlow = null;
     this.recentTurns = [];

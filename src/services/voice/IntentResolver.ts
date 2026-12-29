@@ -13,6 +13,8 @@ import { actionRegistry, PendingAction, VoiceCardType } from "./ActionRegistry";
 import { contextService } from "./ContextService";
 import { conversationState } from "./ConversationState";
 import { screenActionAgent, type UIAction } from "./ScreenActionAgent";
+import { classifyIntent } from "./IntentClassifier";
+import { resolveFollowUp, resolveModuleLiveQuery } from "./ModuleDataResolver";
 import {
   detectLanguage,
   detectLanguageSwitchCommand,
@@ -275,10 +277,26 @@ export class IntentResolver {
     const text = rawText.trim();
     const lower = text.toLowerCase();
 
-    // 0. Language Switch Commands (sticky!)
+    // 0. Language Switch Commands (sticky!) — if user says "explain that in Telugu", ALSO re-read the last live answer!
     const switchTarget = detectLanguageSwitchCommand(text);
     if (switchTarget) {
       conversationState.setLanguageLock(switchTarget);
+      const asksExplainPrev =
+        /\b(explain|repeat|tell|say)\s+(?:that|it|this)\s+in\s+(?:telugu|english)\b/i.test(text) ||
+        /తెలుగులో వివరించు|ఇంగ్లీష్‌లో వివరించు/.test(text);
+      const prevAnswer =
+        switchTarget === "te" ? conversationState.lastReplyTe : conversationState.lastReplyEn;
+      if (asksExplainPrev && prevAnswer) {
+        conversationState.addTurn("user", text);
+        conversationState.addTurn("assistant", prevAnswer);
+        return {
+          type: "control_language",
+          effectiveLanguage: switchTarget,
+          spokenResponseEn: conversationState.lastReplyEn || prevAnswer,
+          spokenResponseTe: conversationState.lastReplyTe || prevAnswer,
+          executedData: { targetLanguage: switchTarget, rephrasedPrevious: true },
+        };
+      }
       const msg =
         switchTarget === "te"
           ? "సరే, ఇకపై నేను తెలుగులో మాట్లాడతాను. మీకు ఏ విధంగా సహాయం చేయాలి?"
@@ -343,6 +361,9 @@ export class IntentResolver {
 
     conversationState.addTurn("user", text);
     const result = await this.routeIntent(text, lower, effectiveLang, context);
+    if (result.type !== "control_repeat") {
+      conversationState.recordLastAnswer(result.spokenResponseEn, result.spokenResponseTe);
+    }
     conversationState.addTurn(
       "assistant",
       result.effectiveLanguage === "te" ? result.spokenResponseTe : result.spokenResponseEn
@@ -432,7 +453,10 @@ export class IntentResolver {
       }
     }
 
-    // 3. Control: Stop Speaking
+    // 3. Shared Universal Intent Classification (used globally across ALL modules!)
+    const cls = classifyIntent(text, context.currentPath, context.userRole);
+
+    // 3a. Control: Stop Speaking
     if (
       lower.includes("stop speaking") ||
       lower.includes("stop talking") ||
@@ -746,6 +770,7 @@ export class IntentResolver {
         wantDroneOnly ? "Drone" : undefined
       );
       conversationState.lastDroneProviders = providers;
+      conversationState.recordDataset("drones", "drone operators", providers, "droneBooking");
 
       if (error) {
         return {
@@ -866,8 +891,13 @@ export class IntentResolver {
     }
 
     // 11. Drone / Spray Booking History & Status Query (handles BOTH singular & plural Telugu/English!)
+    const isSpecificBookingStatusFilter =
+      (/\b(how many|count|which|show|list)\b/i.test(lower) || /(ఎన్ని|ఏవి)/.test(text)) &&
+      (/\b(pending|confirmed?|accepted|scheduled|completed?|active|rejected|cancelled|canceled)\b/i.test(lower) ||
+        /(పెండింగ్|నిర్ధారించిన|ఆమోదించిన|పూర్తయిన|తిరస్కరించిన)/.test(text));
     if (
-      lower.includes("booking history") ||
+      !isSpecificBookingStatusFilter &&
+      (lower.includes("booking history") ||
       lower.includes("drone history") ||
       lower.includes("spray history") ||
       lower.includes("how many bookings") ||
@@ -882,7 +912,7 @@ export class IntentResolver {
       lower.includes("స్ప్రే బుకింగ్స్") ||
       lower.includes("స్ప్రే బుకింగ్") ||
       lower.includes("నా బుకింగ్స్") ||
-      lower.includes("నా బుకింగ్")
+      lower.includes("నా బుకింగ్"))
     ) {
       conversationState.lastSubject = "bookings";
       if (lower.includes("selected drone")) {
@@ -1026,24 +1056,10 @@ export class IntentResolver {
       };
     }
 
-    // 14. Explicit Navigation Commands
-    const isExplicitNav =
-      lower.startsWith("open ") ||
-      lower.startsWith("go to ") ||
-      lower.startsWith("take me to ") ||
-      lower.startsWith("navigate to ") ||
-      lower.startsWith("show page ") ||
-      lower.includes("పేజీ తెరువు") ||
-      lower.includes("తీసుకువెళ్లు") ||
-      lower.includes("ఓపెన్ చేయి");
-
-    if (isExplicitNav) {
-      const cleanNavQuery = text
-        .replace(/^(open|go to|take me to|navigate to|show page|open the|take me to the)\s+/i, "")
-        .replace(/(పేజీ తెరువు|తీసుకువెళ్లు|ఓపెన్ చేయి)/g, "")
-        .trim();
-      const matchedRoute = findRouteByQuery(cleanNavQuery, context.userRole);
-      if (matchedRoute) {
+    // 14. Explicit Navigation Commands (ONLY when IntentClassifier confirmed pure navigation!)
+    if (cls.intent === "navigation" && cls.explicitNavRoute && !cls.isQuestion && !cls.isCountQuery && !cls.isAnalysisQuery) {
+      const matchedRoute = cls.explicitNavRoute;
+      if (matchedRoute.path !== context.currentPath) {
         return {
           type: "navigate",
           effectiveLanguage: lang,
@@ -1052,12 +1068,54 @@ export class IntentResolver {
           targetPath: matchedRoute.path,
         };
       }
+      // Already on that module: return live screen explanation instead of static text!
+      return {
+        type: "explain_page",
+        effectiveLanguage: lang,
+        spokenResponseEn: contextService.buildPageExplanation(context.currentPath, "en"),
+        spokenResponseTe: contextService.buildPageExplanation(context.currentPath, "te"),
+      };
     }
 
-    // 15. PAGE-FIRST Status Count Queries (fixes "how many pending" returning orders while on Drone Booking History!)
+    // 14b. Explicit Demand & Supply Tab Switching (ONLY on explicit tab imperatives — NEVER hijacks data questions!)
+    if (cls.explicitTabTarget && context.currentPath.startsWith("/farmer/demand-supply")) {
+      const tabLabels: Record<string, { en: string; te: string }> = {
+        market_demand: { en: "Switched to Market Demand tab.", te: "మార్కెట్ డిమాండ్ ట్యాబ్‌కు మార్చాను." },
+        regions: { en: "Switched to High Demand Regions tab.", te: "అధిక డిమాండ్ ప్రాంతాల ట్యాబ్‌కు మార్చాను." },
+        buyers: { en: "Switched to Bulk Buyers tab.", te: "బల్క్ కొనుగోలుదారుల ట్యాబ్‌కు మార్చాను." },
+        production: { en: "Switched to My Production Availability tab.", te: "నా ఉత్పత్తి లభ్యత ట్యాబ్‌కు మార్చాను." },
+        next: { en: "Moved to the next section in Demand & Supply.", te: "డిమాండ్ & సరఫరాలోని తదుపరి విభాగానికి మార్చాను." },
+        prev: { en: "Moved to the previous section in Demand & Supply.", te: "ముందు విభాగానికి మార్చాను." },
+      };
+      const lbl = tabLabels[cls.explicitTabTarget];
+      if (lbl) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("agrosmart_switch_demand_tab", { detail: { tab: cls.explicitTabTarget } }));
+        }
+        return {
+          type: "ui_action",
+          effectiveLanguage: lang,
+          spokenResponseEn: lbl.en,
+          spokenResponseTe: lbl.te,
+        };
+      }
+    }
+
+    // 14c. Deterministic Follow-Up Resolution ("how many are there?", "their names?", "highest price?", "explain that in Telugu")
+    if (cls.isFollowUp) {
+      const fu = resolveFollowUp(text, lower, lang, context.currentPath, cls);
+      if (fu) return fu;
+    }
+
+    // 14d. Universal Live Module Data Retrieval & Calculations (Demand & Supply, Dashboard, Regional Insights,
+    // Irrigation, AgriChrono, Crop Guidance, Govt Schemes, Traceability, Demand Trends, Profile, Fertilizer last reply)
+    const moduleRes = resolveModuleLiveQuery(text, lower, lang, context.currentPath, cls);
+    if (moduleRes) return moduleRes;
+
+    // 15. PAGE-FIRST Status Count Queries (fixes "how many pending/confirmed" returning orders while on Drone Booking History!)
     const isStatusCountQuery =
-      /\b(how many|count|total|pending|active|completed|accepted|scheduled|in progress|rejected|cancelled|canceled)\b/i.test(lower) ||
-      /(ఎన్ని|పెండింగ్|యాక్టివ్|పూర్తయిన|తిరస్కరించిన|మొత్తం)/.test(text);
+      /\b(how many|count|total|pending|active|confirmed|completed|accepted|scheduled|in progress|rejected|cancelled|canceled)\b/i.test(lower) ||
+      /(ఎన్ని|పెండింగ్|యాక్టివ్|నిర్ధారించిన|పూర్తయిన|తిరస్కరించిన|మొత్తం)/.test(text);
     const explicitlySaysOrders = /\border(s)?\b/i.test(lower) || /ఆర్డర్/.test(text);
     const explicitlySaysBookings =
       /\b(booking|bookings|drone|drones|spray|sprayer|request|requests)\b/i.test(lower) ||
@@ -1141,6 +1199,26 @@ export class IntentResolver {
             spokenResponseTe: `మొత్తం ${bookings.length} బుకింగ్‌లలో ${comp.length} పూర్తయ్యాయి.`,
             cardType: "bookings_list",
             cardData: comp,
+          };
+        }
+        if (/\bconfirmed?\b/i.test(lower) || text.includes("నిర్ధారించిన")) {
+          const conf = bookings.filter((b: any) =>
+            ["CONFIRMED", "ACCEPTED", "SCHEDULED"].includes(String(b.status || "").toUpperCase())
+          );
+          conversationState.recordDataset("bookings", "confirmed bookings", conf, context.currentPath);
+          return {
+            type: "query_bookings",
+            effectiveLanguage: lang,
+            spokenResponseEn:
+              conf.length === 0
+                ? `You have 0 confirmed (accepted/scheduled) spray bookings out of ${bookings.length} total.`
+                : `You have ${conf.length} confirmed spray booking${conf.length > 1 ? "s" : ""} out of ${bookings.length} total: ${formatItems(conf)}.`,
+            spokenResponseTe:
+              conf.length === 0
+                ? `మొత్తం ${bookings.length} బుకింగ్‌లలో నిర్ధారించినవి ఏవీ లేవు.`
+                : `మొత్తం ${bookings.length} బుకింగ్‌లలో ${conf.length} నిర్ధారించబడ్డాయి: ${formatItems(conf)}.`,
+            cardType: "bookings_list",
+            cardData: conf,
           };
         }
         if (/\baccepted\b/i.test(lower)) {
@@ -1450,7 +1528,10 @@ export class IntentResolver {
         askMsp,
         currentPath: context.currentPath,
       });
-      if (Array.isArray(res.data)) conversationState.lastCrops = res.data;
+      if (Array.isArray(res.data)) {
+        conversationState.lastCrops = res.data;
+        conversationState.recordDataset("crops", "crops", res.data, context.currentPath);
+      }
       return {
         type: "query_prices",
         effectiveLanguage: lang,
@@ -1503,7 +1584,7 @@ export class IntentResolver {
       };
     }
 
-    // 25. General Orders Summary
+    // 25. General / Confirmed / Completed Orders Summary (always records dataset for follow-ups!)
     if (lower.includes("order") || lower.includes("ఆర్డర్")) {
       conversationState.lastSubject = "orders";
       const data = await actionRegistry.fetchOrdersData(context.userId, {
@@ -1511,15 +1592,43 @@ export class IntentResolver {
         currentPath: context.currentPath,
       });
       conversationState.lastOrders = data.orders;
+      conversationState.recordDataset("orders", "orders", data.orders, context.currentPath);
+      if (data.error) {
+        return {
+          type: "query_orders_general",
+          effectiveLanguage: lang,
+          spokenResponseEn: `Could not retrieve orders (${data.error}).`,
+          spokenResponseTe: `ఆర్డర్లు పొందలేకపోయాను (${data.error}).`,
+        };
+      }
+      if (/\b(confirmed?|accepted)\b/i.test(lower) || /నిర్ధారించిన|ఆమోదించిన/.test(text)) {
+        const matched = data.orders.filter((o) => ["accepted", "confirmed"].includes(String(o.status || "").toLowerCase()));
+        const detail = matched.slice(0, 10).map((o) => `${o.crop_name} (#${String(o.id).slice(0, 8)}, ${o.quantity} kg, ₹${o.total_price}${o.consumer_name ? `, buyer ${o.consumer_name}` : ""})`).join("; ");
+        return {
+          type: "query_orders_general",
+          effectiveLanguage: lang,
+          spokenResponseEn: matched.length === 0 ? `You have 0 confirmed orders out of ${data.total} total.` : `You have ${matched.length} confirmed order${matched.length > 1 ? "s" : ""} out of ${data.total} total: ${detail}.`,
+          spokenResponseTe: matched.length === 0 ? `మొత్తం ${data.total} ఆర్డర్లలో నిర్ధారించినవి ఏవీ లేవు.` : `మొత్తం ${data.total} ఆర్డర్లలో ${matched.length} నిర్ధారించబడ్డాయి: ${detail}.`,
+          cardType: "orders_list",
+          cardData: matched,
+        };
+      }
+      if (/\b(completed?|delivered)\b/i.test(lower) || /పూర్తయిన|డెలివరీ అయిన/.test(text)) {
+        const matched = data.orders.filter((o) => ["delivered", "completed"].includes(String(o.status || "").toLowerCase()));
+        return {
+          type: "query_orders_general",
+          effectiveLanguage: lang,
+          spokenResponseEn: `You have ${matched.length} completed/delivered order${matched.length !== 1 ? "s" : ""} out of ${data.total} total.`,
+          spokenResponseTe: `మొత్తం ${data.total} ఆర్డర్లలో ${matched.length} పూర్తయ్యాయి/డెలివరీ అయ్యాయి.`,
+          cardType: "orders_list",
+          cardData: matched,
+        };
+      }
       return {
         type: "query_orders_general",
         effectiveLanguage: lang,
-        spokenResponseEn: data.error
-          ? `Could not retrieve orders (${data.error}).`
-          : `You have ${data.total} total orders: ${data.active} active, ${data.pending} pending, ${data.delivered} delivered, ${data.rejected} rejected.`,
-        spokenResponseTe: data.error
-          ? `ఆర్డర్లు పొందలేకపోయాను (${data.error}).`
-          : `మీకు మొత్తం ${data.total} ఆర్డర్లు ఉన్నాయి: ${data.active} యాక్టివ్, ${data.pending} పెండింగ్, ${data.delivered} డెలివరీ అయినవి, ${data.rejected} తిరస్కరించినవి.`,
+        spokenResponseEn: `You have ${data.total} total orders: ${data.active} active, ${data.pending} pending, ${data.accepted} confirmed, ${data.delivered} delivered, ${data.rejected} rejected.`,
+        spokenResponseTe: `మీకు మొత్తం ${data.total} ఆర్డర్లు ఉన్నాయి: ${data.active} యాక్టివ్, ${data.pending} పెండింగ్, ${data.accepted} నిర్ధారించినవి, ${data.delivered} డెలివరీ అయినవి, ${data.rejected} తిరస్కరించినవి.`,
         cardType: "orders_list",
         cardData: data.orders,
       };
@@ -1545,83 +1654,9 @@ export class IntentResolver {
       };
     }
 
-    // 26b. Demand & Supply Internal Tab Switching (English + Telugu)
-    if (context.currentPath.startsWith("/farmer/demand-supply")) {
-      const dsTabMap: Array<{ key: "production" | "market_demand" | "regions" | "buyers" | "next" | "prev"; match: boolean; en: string; te: string }> = [
-        {
-          key: "market_demand",
-          match: /\b(market demand|open demand|bulk demand)\b/i.test(lower) || /మార్కెట్ డిమాండ్|డిమాండ్ చూపించు/.test(text),
-          en: "Switched to Market Demand tab.",
-          te: "మార్కెట్ డిమాండ్ ట్యాబ్‌కు మార్చాను.",
-        },
-        {
-          key: "regions",
-          match: /\b(high demand region|regions?|shortage)\b/i.test(lower) || /అధిక డిమాండ్|ప్రాంతాలు|కొరత/.test(text),
-          en: "Switched to High Demand Regions tab.",
-          te: "అధిక డిమాండ్ ప్రాంతాల ట్యాబ్‌కు మార్చాను.",
-        },
-        {
-          key: "buyers",
-          match: /\b(bulk buyers?|buyers?)\b/i.test(lower) || /బల్క్ కొనుగోలుదారులు|కొనుగోలుదారులు|బయ్యర్లు/.test(text),
-          en: "Switched to Bulk Buyers tab.",
-          te: "బల్క్ కొనుగోలుదారుల ట్యాబ్‌కు మార్చాను.",
-        },
-        {
-          key: "production",
-          match: /\b(my production|production availability|my crops)\b/i.test(lower) || /నా ఉత్పత్తి|ఉత్పత్తి లభ్యత/.test(text),
-          en: "Switched to My Production Availability tab.",
-          te: "నా ఉత్పత్తి లభ్యత ట్యాబ్‌కు మార్చాను.",
-        },
-        {
-          key: "next",
-          match: /\b(next tab|next section|move next|go next|next)\b/i.test(lower) || /తదుపరి ట్యాబ్|తర్వాత|నెక్స్ట్/.test(text),
-          en: "Moved to the next section in Demand & Supply.",
-          te: "డిమాండ్ & సరఫరాలోని తదుపరి విభాగానికి మార్చాను.",
-        },
-        {
-          key: "prev",
-          match: /\b(previous tab|prev tab|previous section|back tab)\b/i.test(lower) || /ముందు ట్యాబ్|వెనక్కి/.test(text),
-          en: "Moved to the previous section in Demand & Supply.",
-          te: "ముందు విభాగానికి మార్చాను.",
-        },
-      ];
-      const hit = dsTabMap.find((entry) => entry.match);
-      if (hit) {
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("agrosmart_switch_demand_tab", { detail: { tab: hit.key } }));
-        }
-        return {
-          type: "ui_action",
-          effectiveLanguage: lang,
-          spokenResponseEn: hit.en,
-          spokenResponseTe: hit.te,
-        };
-      }
-    }
-
-    // 27. General Route Name Navigation Fallback (ONLY if the user isn't asking a data question or follow-up!)
-    const isQuestionLike =
-      text.includes("?") ||
-      /\b(what|which|how|why|when|where|status|price|rate|cost|yield|disease|details|reason)\b/i.test(lower) ||
-      /(ఏంటి|ఎంత|ఎలా|ఎక్కడ|ఎప్పుడు|ఎందుకు|స్థితి|ధర|రేటు|వివరాలు)/.test(text) ||
-      isFollowUpReference(text);
-    const matchedRoute = !isQuestionLike ? findRouteByQuery(text, context.userRole) : null;
-    if (matchedRoute) {
-      const isAlready = context.currentPath === matchedRoute.path;
-      return {
-        type: "navigate",
-        effectiveLanguage: lang,
-        spokenResponseEn: isAlready
-          ? `You are already on ${matchedRoute.titleEn}. ${matchedRoute.descriptionEn}`
-          : `Opening ${matchedRoute.titleEn}.`,
-        spokenResponseTe: isAlready
-          ? `మీరు ఇప్పటికే ${matchedRoute.titleTe} పేజీలో ఉన్నారు.`
-          : `${matchedRoute.titleTe} పేజీని తెరుస్తున్నాను.`,
-        targetPath: matchedRoute.path,
-      };
-    }
-
-    // 28. Grounded Agentic Groq AI Reasoning + UI Action Planner (POST /api/voice/assist)
+    // 27. Final Grounded Agentic Groq AI Reasoning + UI Action Planner (POST /api/voice/assist)
+    // (Navigation & Demand & Supply tab switching are already handled strictly in Step 14/14b via IntentClassifier,
+    // so mentioning a module name in a data question can NEVER return "You are already on X" or "Switched to tab".)
     const aiRes = await actionRegistry.askGroundedAssistant({
       question: text,
       language: lang,

@@ -13,10 +13,13 @@ interface OrderRow {
   id: string;
   crop_name: string;
   quantity: number;
+  price_per_kg?: number;
   total_price: number;
   status: string;
   created_at: string;
   farmer_name?: string;
+  delivery_address?: string;
+  rejection_reason?: string;
 }
 
 const MyOrders = () => {
@@ -45,10 +48,13 @@ const MyOrders = () => {
           id: o.id,
           crop_name: o.crop_name || "Unnamed Crop",
           quantity: o.quantity ?? 0,
+          price_per_kg: o.price_per_kg ?? 0,
           total_price: o.total_price ?? 0,
           status: o.status || "pending",
           created_at: o.created_at || "",
           farmer_name: o.farmer_name || "Producer",
+          delivery_address: o.delivery_address || "",
+          rejection_reason: o.rejection_reason || "",
         }))
       );
     } catch (err) {

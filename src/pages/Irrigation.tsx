@@ -52,19 +52,6 @@ const Irrigation = () => {
     fetchData();
   }, [user]);
 
-  useEffect(() => {
-    if (loading) return;
-    contextService.setScreenData("irrigation", {
-      waterAvailability,
-      soilMoisture,
-      recommendedWater,
-      waterSavings,
-      availableActions: ["check_soil_moisture", "read_watering_schedule"],
-    });
-  }, [loading, waterAvailability, soilMoisture, recommendedWater, waterSavings]);
-
-  const moistureOffset = 251.2 - (251.2 * soilMoisture) / 100;
-
   const dailyData = [
     { day: "Mon", completed: Math.round(recommendedWater * 0.9), scheduled: recommendedWater },
     { day: "Tue", completed: Math.round(recommendedWater * 0.85), scheduled: Math.round(recommendedWater * 0.95) },
@@ -74,6 +61,23 @@ const Irrigation = () => {
     { day: "Sat", completed: 0, scheduled: Math.round(recommendedWater * 1.1) },
     { day: "Sun", completed: 0, scheduled: Math.round(recommendedWater * 0.7) },
   ];
+
+  useEffect(() => {
+    if (loading) return;
+    contextService.setScreenData("irrigation", {
+      waterAvailability,
+      soilMoisture,
+      recommendedWater,
+      waterSavings,
+      nextSchedule: "6:00 AM Tomorrow",
+      dailySchedule: dailyData,
+      allRecords: dailyData,
+      visibleRecords: dailyData,
+      availableActions: ["check_soil_moisture", "read_watering_schedule"],
+    });
+  }, [loading, waterAvailability, soilMoisture, recommendedWater, waterSavings]);
+
+  const moistureOffset = 251.2 - (251.2 * soilMoisture) / 100;
 
   if (loading) {
     return (

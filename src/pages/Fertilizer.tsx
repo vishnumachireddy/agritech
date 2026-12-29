@@ -56,13 +56,14 @@ const Fertilizer = () => {
 
     try {
       const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      const farmContext = contextService.buildLiveContextSnippet("/farmer/fertilizer").slice(0, 2200);
       const res = await fetch(`${API_BASE}/fertilizer-chat`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ message: outgoingMsg, language: replyLang }),
+        body: JSON.stringify({ message: outgoingMsg, language: replyLang, farm_context: farmContext }),
         signal: controller.signal,
       });
       clearTimeout(timeoutId);

@@ -23,6 +23,8 @@ interface OrderRow {
   status: string;
   created_at: string;
   consumer_name?: string;
+  delivery_address?: string;
+  rejection_reason?: string;
 }
 
 const FarmerOrders = () => {
@@ -63,6 +65,8 @@ const FarmerOrders = () => {
             status: o.status || "pending",
             created_at: o.created_at || "",
             consumer_name: o.consumer_name || "Buyer",
+            delivery_address: o.delivery_address || "",
+            rejection_reason: o.rejection_reason || "",
           }))
         );
       } else {

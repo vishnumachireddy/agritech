@@ -134,6 +134,7 @@ const RegionalInsights = () => {
     contextService.setScreenData("regionalInsights", {
       region,
       season,
+      isLoading: loading,
       dataSource,
       topCrop,
       bestProfit,
@@ -141,7 +142,7 @@ const RegionalInsights = () => {
       profitData,
       availableActions: ["switch_region", "compare_crop_profit"],
     });
-  }, [region, season, dataSource, topCrop, bestProfit, sowingData, profitData]);
+  }, [region, season, loading, dataSource, topCrop, bestProfit, sowingData, profitData]);
 
   // Sync user profile region once available
   useEffect(() => {

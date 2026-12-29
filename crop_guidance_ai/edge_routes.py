@@ -886,6 +886,7 @@ async def trigger_proactive_monitoring(req: Optional[ProactiveMonitoringTriggerR
 class FertilizerChatRequest(BaseModel):
     message: str
     language: Optional[str] = None
+    farm_context: Optional[str] = None
 
 @weather_router.post("/api/fertilizer-chat")
 async def fertilizer_chat(req: FertilizerChatRequest):
@@ -901,6 +902,7 @@ async def fertilizer_chat(req: FertilizerChatRequest):
         if reply_lang == "te"
         else "Reply naturally in clear English under 150 words."
     )
+    ctx_note = f"\nUse ONLY these live farm details when relevant (never invent missing records):\n{req.farm_context.strip()[:2200]}" if (req.farm_context and req.farm_context.strip()) else ""
 
     candidate_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     async with GROQ_SEMAPHORE:
@@ -909,7 +911,7 @@ async def fertilizer_chat(req: FertilizerChatRequest):
                 def do_chat():
                     return client.chat.completions.create(
                         messages=[
-                            {"role": "system", "content": f"You are an expert agricultural advisor specializing in fertilizers, soil health, and crop nutrition for Indian farmers. {lang_note}"},
+                            {"role": "system", "content": f"You are an expert agricultural advisor specializing in fertilizers, soil health, and crop nutrition for Indian farmers. {lang_note}{ctx_note}"},
                             {"role": "user", "content": req.message}
                         ],
                         model=model_name,
@@ -957,12 +959,12 @@ def _detect_telugu_script(text: str) -> bool:
 
 async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
     """
-    Build a compact, non-deleted, strictly owner-scoped live backend snapshot so the voice
-    assistant always sees fresh cross-module database records without leaking other users' data.
+    Build a compact, non-deleted, strictly owner-scoped live backend snapshot with exact
+    server-computed counts so the voice assistant never guesses counts or leaks private data.
+    Always reads `_db_mod.is_mongo_online` dynamically (never a stale value import).
     """
+    import database as _db_mod
     from database import (
-        db,
-        is_mongo_online,
         crops_collection,
         orders_collection,
         drone_bookings_collection,
@@ -970,6 +972,8 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
         market_prices_collection,
         government_schemes_collection,
         spray_providers_collection,
+        notifications_collection,
+        crop_traceability_collection,
     )
     from api_routes import IN_MEMORY_TABLES
     import spray_routes
@@ -980,6 +984,9 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
     snapshot: dict = {
         "authenticated": bool(uid),
         "role": role,
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "source_modes": {},
+        "counts": {},
         "crops": [],
         "market_prices": [],
         "spray_providers": [],
@@ -987,22 +994,44 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
         "orders": [],
         "drone_bookings": [],
         "bulk_orders": [],
+        "notifications": [],
+        "traceability": [],
         "data_sources": [],
     }
+
+    def _matches_query(rec: dict, query: dict) -> bool:
+        for k, v in query.items():
+            if k == "$or" and isinstance(v, list):
+                if not any(_matches_query(rec, clause) for clause in v if isinstance(clause, dict)):
+                    return False
+            elif str(rec.get(k)) != str(v):
+                return False
+        return True
+
+    def _status_counts(items: list, field: str = "status") -> dict:
+        out: dict = {"total": len(items)}
+        for it in items:
+            st = str(it.get(field) or it.get("demand_status") or "").strip().lower()
+            if st:
+                out[st] = out.get(st, 0) + 1
+        return out
 
     async def safe_fetch(col_name: str, col, query: dict, limit: int = 30, sort_field: Optional[str] = None):
         mongo_ok = False
         items = []
-        if is_mongo_online:
+        if _db_mod.is_mongo_online:
             try:
                 cur = col.find(not_deleted_mongo_filter(query), {"_id": 0, "password": 0})
                 if sort_field:
                     cur = cur.sort(sort_field, -1)
                 items = await cur.limit(limit).to_list(length=limit)
                 mongo_ok = True
+                snapshot["source_modes"][col_name] = "mongodb_live"
             except Exception:
+                _db_mod.mark_mongo_offline()
                 mongo_ok = False
         if not mongo_ok:
+            snapshot["source_modes"][col_name] = "in_memory_fallback"
             mem_source = (
                 spray_routes.IN_MEMORY_BOOKINGS
                 if col_name == "drone_bookings"
@@ -1010,15 +1039,7 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
             )
             items = [r for r in mem_source if is_active_record(r)]
             if query:
-                def matches(rec):
-                    for k, v in query.items():
-                        if k == "$or" and isinstance(v, list):
-                            if not any(all(str(rec.get(sk)) == str(sv) for sk, sv in clause.items()) for clause in v):
-                                return False
-                        elif str(rec.get(k)) != str(v):
-                            return False
-                    return True
-                items = [r for r in items if matches(r)]
+                items = [r for r in items if _matches_query(r, query)]
             items = items[:limit]
         return items
 
@@ -1037,6 +1058,7 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
         }
         for c in crops
     ]
+    snapshot["counts"]["crops"] = len(snapshot["crops"])
     if snapshot["crops"]:
         snapshot["data_sources"].append("crops")
 
@@ -1053,6 +1075,7 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
         }
         for m in market_prices
     ]
+    snapshot["counts"]["market_prices"] = len(snapshot["market_prices"])
     if snapshot["market_prices"]:
         snapshot["data_sources"].append("market_prices")
 
@@ -1068,16 +1091,37 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
         }
         for p in providers
     ]
+    snapshot["counts"]["spray_providers"] = len(snapshot["spray_providers"])
     if snapshot["spray_providers"]:
         snapshot["data_sources"].append("spray_providers")
 
     schemes = await safe_fetch("government_schemes", government_schemes_collection, {}, limit=20)
     snapshot["government_schemes"] = [
-        {"id": s.get("id"), "title": s.get("title"), "category": s.get("category")}
+        {
+            "id": s.get("id"),
+            "title": s.get("title"),
+            "category": s.get("category"),
+            "eligibility": s.get("eligibility"),
+        }
         for s in schemes
     ]
+    snapshot["counts"]["government_schemes"] = len(snapshot["government_schemes"])
     if snapshot["government_schemes"]:
         snapshot["data_sources"].append("government_schemes")
+
+    trace_rows = await safe_fetch("crop_traceability", crop_traceability_collection, {}, limit=15)
+    snapshot["traceability"] = [
+        {
+            "crop_name": t.get("crop_name"),
+            "farm_location": t.get("farm_location"),
+            "sowing_date": t.get("sowing_date"),
+            "harvest_date": t.get("harvest_date"),
+            "certification_type": t.get("certification_type"),
+        }
+        for t in trace_rows
+    ]
+    if snapshot["traceability"]:
+        snapshot["data_sources"].append("crop_traceability")
 
     # Strictly owner-scoped private records — NEVER expose another user's records!
     if uid:
@@ -1086,50 +1130,57 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
             bk_q = {"farmer_id": uid}
         elif role == "consumer":
             ord_q = {"$or": [{"consumer_id": uid}, {"customer_id": uid}]}
-            bk_q = {}  # service operator view if consumer acts as provider
+            # Scope consumer bookings strictly to matching provider_id or farmer_id (never expose all providers!)
+            bk_q = {"$or": [{"provider_id": uid}, {"farmer_id": uid}]}
         else:
             ord_q = {"$or": [{"farmer_id": uid}, {"consumer_id": uid}, {"customer_id": uid}]}
             bk_q = {"farmer_id": uid}
 
-        orders = await safe_fetch("orders", orders_collection, ord_q, limit=30, sort_field="created_at")
+        orders = await safe_fetch("orders", orders_collection, ord_q, limit=50, sort_field="created_at")
         snapshot["orders"] = [
             {
                 "id": o.get("id"),
                 "crop_name": o.get("crop_name"),
                 "quantity": o.get("quantity"),
+                "price_per_kg": o.get("price_per_kg"),
                 "total_price": o.get("total_price"),
                 "status": o.get("status"),
+                "buyer_name": o.get("consumer_name"),
+                "farmer_name": o.get("farmer_name"),
                 "delivery_address": o.get("delivery_address"),
                 "rejection_reason": o.get("rejection_reason"),
                 "created_at": o.get("created_at"),
             }
             for o in orders
         ]
+        snapshot["counts"]["orders"] = _status_counts(snapshot["orders"])
         if snapshot["orders"]:
             snapshot["data_sources"].append("orders")
 
-        if role != "consumer":
-            bookings = await safe_fetch("drone_bookings", drone_bookings_collection, bk_q, limit=30, sort_field="created_at")
-            snapshot["drone_bookings"] = [
-                {
-                    "booking_id": b.get("booking_id") or b.get("id"),
-                    "crop": b.get("crop"),
-                    "spray_type": b.get("spray_type"),
-                    "field_area": b.get("field_area"),
-                    "booking_date": b.get("booking_date"),
-                    "preferred_time": b.get("preferred_time"),
-                    "provider_name": b.get("provider_name"),
-                    "estimated_cost": b.get("estimated_cost"),
-                    "status": b.get("status"),
-                    "rejection_reason": b.get("rejection_reason"),
-                    "cancellation_reason": b.get("cancellation_reason"),
-                }
-                for b in bookings
-            ]
-            if snapshot["drone_bookings"]:
-                snapshot["data_sources"].append("drone_bookings")
+        bookings = await safe_fetch("drone_bookings", drone_bookings_collection, bk_q, limit=50, sort_field="created_at")
+        snapshot["drone_bookings"] = [
+            {
+                "booking_id": b.get("booking_id") or b.get("id"),
+                "crop": b.get("crop"),
+                "spray_type": b.get("spray_type"),
+                "field_area": b.get("field_area"),
+                "booking_date": b.get("booking_date"),
+                "preferred_time": b.get("preferred_time"),
+                "provider_name": b.get("provider_name"),
+                "estimated_cost": b.get("estimated_cost"),
+                "status": b.get("status"),
+                "rejection_reason": b.get("rejection_reason"),
+                "cancellation_reason": b.get("cancellation_reason"),
+            }
+            for b in bookings
+        ]
+        snapshot["counts"]["drone_bookings"] = _status_counts(snapshot["drone_bookings"])
+        if snapshot["drone_bookings"]:
+            snapshot["data_sources"].append("drone_bookings")
 
-        bulk = await safe_fetch("bulk_orders", bulk_orders_collection, {}, limit=25, sort_field="created_at")
+        # Filter bulk orders in the DB query itself (never drop owner records via premature limit!)
+        bulk_q = {"$or": [{"farmer_id": uid}, {"customer_id": uid}, {"consumer_id": uid}, {"status": "open"}]}
+        bulk = await safe_fetch("bulk_orders", bulk_orders_collection, bulk_q, limit=30, sort_field="created_at")
         snapshot["bulk_orders"] = [
             {
                 "id": b.get("id"),
@@ -1143,10 +1194,29 @@ async def _build_owner_scoped_live_snapshot(auth_user: Optional[dict]) -> dict:
                 "status": b.get("status"),
             }
             for b in bulk
-            if b.get("farmer_id") == uid or b.get("customer_id") == uid or b.get("consumer_id") == uid or b.get("status") == "open"
         ]
+        snapshot["counts"]["bulk_orders"] = _status_counts(snapshot["bulk_orders"])
         if snapshot["bulk_orders"]:
             snapshot["data_sources"].append("bulk_orders")
+
+        notifs = await safe_fetch("notifications", notifications_collection, {"user_id": uid}, limit=15, sort_field="created_at")
+        snapshot["notifications"] = [
+            {
+                "id": n.get("id"),
+                "title": n.get("title"),
+                "type": n.get("type"),
+                "severity": n.get("severity"),
+                "read": bool(n.get("read")),
+                "created_at": n.get("created_at"),
+            }
+            for n in notifs
+        ]
+        snapshot["counts"]["notifications"] = {
+            "total": len(snapshot["notifications"]),
+            "unread": sum(1 for n in snapshot["notifications"] if not n["read"]),
+        }
+        if snapshot["notifications"]:
+            snapshot["data_sources"].append("notifications")
 
     return snapshot
 
@@ -1410,13 +1480,13 @@ async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = H
         f"{lang_instruction}\n"
         "You can BOTH answer questions from LIVE SCREEN CONTEXT + LIVE USER DATABASE SNAPSHOT AND trigger UI actions on INTERACTIVE CONTROLS.\n"
         "STRICT GROUNDING RULES:\n"
-        "1. NEVER invent, guess, extrapolate, or alter any crop name, disease diagnosis, price, MSP, yield prediction, booking ID, booking status, order destination, weather reading, or rejection reason.\n"
-        "2. ALWAYS prioritize what is ACTUALLY displayed on the CURRENT ROUTE (LIVE SCREEN CONTEXT). Only use LIVE USER DATABASE SNAPSHOT for cross-module details not shown on the active screen.\n"
+        "1. NEVER invent, guess, extrapolate, or alter any crop name, disease diagnosis, price, MSP, yield prediction, booking ID, booking status, order destination, weather reading, buyer name, count, or rejection reason.\n"
+        "2. ALWAYS prioritize what is ACTUALLY displayed on the CURRENT ROUTE (LIVE SCREEN CONTEXT) and server-computed `counts`. Latest data ALWAYS overrides ANY numbers/statuses mentioned in prior conversation turns.\n"
         "3. If the requested information is NOT present in either context, explicitly say in the user's language that this information could not be retrieved or is not currently displayed on screen.\n"
-        "4. On spray-booking pages, 'pending' or 'rejected' means spray bookings, NOT marketplace orders.\n"
-        "5. If the user explicitly asks to click a button/tab/filter, open a dropdown, select an option, type/search, or scroll, include the matching control ref (like 'e5') in `actions`. Do NOT trigger navigation when the user is only asking a status/price question!\n"
+        "4. On spray-booking pages, 'pending' or 'rejected' means spray bookings, NOT marketplace orders. On Demand & Supply, distinguish Production Availability, Market Demand, Regions/Shortages, and Bulk Buyers.\n"
+        "5. If the user explicitly asks to click a button/tab/filter, open a dropdown, select an option, type/search, or scroll, include the matching control ref (like 'e5') in `actions`. NEVER trigger navigation or tab-switching when the user is asking a data, count, name, price, or status question!\n"
         "6. For destructive/financial/submission buttons (Cancel request, Reject, Submit, Delete, Logout, Place Order), set `requires_confirmation`: true.\n"
-        "7. Avoid repeating greetings or canned disclaimers.\n"
+        "7. Avoid repeating greetings, generic descriptions, or canned disclaimers like 'Here are the details' without providing the actual values.\n"
         "8. Output ONLY valid JSON: "
         '{"reply":"...","actions":[{"type":"click|open_dropdown|select_option|type_input|clear_input|scroll|navigate","target":"e5","label":"Pending","value":"","requires_confirmation":false}]}'
     )
@@ -1427,7 +1497,7 @@ async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = H
             if isinstance(turn, dict) and turn.get("role") in ("user", "assistant") and turn.get("text"):
                 messages.append({"role": turn["role"], "content": str(turn["text"])[:500]})
 
-    context_block = (req.screen_context or "").strip()[:9000]
+    context_block = (req.screen_context or "").strip()[:9500]
     controls_block = (req.interactive_elements or "").strip()[:4000]
 
     server_snapshot = None
@@ -1439,7 +1509,23 @@ async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = H
         except Exception as exc:
             print(f"Live snapshot enrichment warning: {exc}")
 
-    snapshot_block = json.dumps(server_snapshot, ensure_ascii=False, default=str)[:5500] if server_snapshot else "(Not fetched)"
+    # Guarantee valid JSON serialization (never truncate JSON strings mid-object!)
+    if server_snapshot:
+        compact_snap = {
+            **server_snapshot,
+            "crops": server_snapshot["crops"][:15],
+            "market_prices": server_snapshot["market_prices"][:15],
+            "orders": server_snapshot["orders"][:15],
+            "drone_bookings": server_snapshot["drone_bookings"][:15],
+            "bulk_orders": server_snapshot["bulk_orders"][:12],
+            "spray_providers": server_snapshot["spray_providers"][:10],
+            "government_schemes": server_snapshot["government_schemes"][:10],
+            "notifications": server_snapshot["notifications"][:8],
+            "traceability": server_snapshot["traceability"][:6],
+        }
+        snapshot_block = json.dumps(compact_snap, ensure_ascii=False, default=str)
+    else:
+        snapshot_block = "(Not fetched)"
     text_prompt = (
         f"CURRENT ROUTE: {req.current_path or 'unknown'}\n"
         f"AUTHENTICATED USER: {'yes (role=' + str(auth_user.get('role')) + ')' if auth_user else 'no (do not expose any private user records)'}\n\n"

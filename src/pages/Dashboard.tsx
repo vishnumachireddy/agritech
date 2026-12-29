@@ -14,6 +14,7 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [schemes, setSchemes] = useState<{ name: string; title?: string; desc: string }[]>([]);
   const [schemesError, setSchemesError] = useState(false);
+  const [notifications, setNotifications] = useState<any[]>([]);
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -46,10 +47,18 @@ const Dashboard = () => {
           }
         };
 
-        const [ordersResult, schemesResult] = await Promise.allSettled([
+        const [ordersResult, schemesResult, notifResult] = await Promise.allSettled([
           fetchWithTimeout(`${API_BASE}/orders?farmer_id=${encodeURIComponent(user.id)}`, { headers }),
           fetchWithTimeout(`${API_BASE}/government_schemes?limit=4`, { headers }),
+          fetchWithTimeout(`${API_BASE}/notifications?user_id=${encodeURIComponent(user.id)}`, { headers }),
         ]);
+
+        if (notifResult.status === "fulfilled" && notifResult.value.ok) {
+          const nData = await notifResult.value.json();
+          if (Array.isArray(nData)) {
+            setNotifications(nData);
+          }
+        }
 
         if (ordersResult.status === "fulfilled" && ordersResult.value.ok) {
           const data = await ordersResult.value.json();
@@ -122,11 +131,15 @@ const Dashboard = () => {
         secondaryCrop: user?.secondary_crop || null,
         expectedYield: user?.total_yield ?? null,
         schemes,
+        notifications,
+        unreadNotifications: notifications.filter((n) => !n.read).length,
         recentOrders: orders.slice(0, 5),
+        allRecords: orders,
+        visibleRecords: orders.slice(0, 5),
         availableActions: ["open_crop_scanner", "check_orders", "check_weather", "view_schemes"],
       });
     }
-  }, [loading, stats, orders, farmerRegion, schemes, user]);
+  }, [loading, stats, orders, farmerRegion, schemes, notifications, user]);
 
   const statCards = [
     { label: "Total Crops", value: loading ? "..." : String(stats.totalCrops), sub: "Your registered crops", icon: Sprout, color: "text-primary" },

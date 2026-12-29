@@ -124,17 +124,29 @@ const DemandSupply = () => {
   const [updatingCropQty, setUpdatingCropQty] = useState(false);
 
   useEffect(() => {
+    const activeVisible =
+      tab === "production"
+        ? myCrops
+        : tab === "market_demand"
+        ? marketDemands
+        : tab === "regions"
+        ? regions
+        : buyers;
     contextService.setScreenData("demandSupply", {
       activeTab: tab,
-      allRecords: myCrops,
-      visibleRecords: tab === "production" ? myCrops : tab === "market_demand" ? marketDemands : tab === "regions" ? regions : buyers,
+      isLoading: loading,
+      allRecords: activeVisible,
+      visibleRecords: activeVisible,
+      productionBatches: myCrops,
       marketDemands,
       regions,
       buyers,
+      totalDbRecords: activeVisible.length,
+      filteredCount: activeVisible.length,
       selectedItem: selectedDemand || editingCrop || null,
       availableActions: ["publish_production", "view_market_demand", "commit_quantity"],
     });
-  }, [tab, myCrops, marketDemands, regions, buyers, selectedDemand, editingCrop]);
+  }, [tab, loading, myCrops, marketDemands, regions, buyers, selectedDemand, editingCrop]);
 
   const fetchData = async () => {
     setLoading(true);
