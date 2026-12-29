@@ -342,4 +342,21 @@ describe("Bilingual Telugu + English Voice & Live Screen Sync", () => {
     expect(snippet).toContain("Vegetative Growth");
     expect(snippet).toContain("daysElapsed=28");
   });
+
+  it("returns reachable=false on capability probe failure instead of falsely disabling Edge TTS", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("timeout"));
+    const caps = await actionRegistry.fetchVoiceCapabilities();
+    expect(caps.reachable).toBe(false);
+    expect(caps.tts_available).toBe(false);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ llm_available: true, whisper_available: true, tts_available: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    const liveCaps = await actionRegistry.fetchVoiceCapabilities();
+    expect(liveCaps.reachable).toBe(true);
+    expect(liveCaps.tts_available).toBe(true);
+  });
 });

@@ -155,8 +155,11 @@ export const VoiceAssistantProvider: React.FC<{ children: React.ReactNode }> = (
     setScreenCaptureSupported(screenCaptureService.isSupported());
     const unsub = screenCaptureService.subscribe((st) => setScreenCaptureState(st));
 
-    // Probe server Whisper & Neural Telugu TTS availability once
+    // Probe server Whisper & Neural Telugu TTS availability once.
+    // Only override defaults when the backend responds — avoid permanently disabling
+    // Edge TTS during transient network blips or Render free-tier cold starts.
     void actionRegistry.fetchVoiceCapabilities().then((caps) => {
+      if (!caps.reachable) return;
       speechRecognitionService.setWhisperAvailable(caps.whisper_available);
       speechSynthesisService.setServerTtsAvailable(caps.tts_available);
       setWhisperAvailable(caps.whisper_available);

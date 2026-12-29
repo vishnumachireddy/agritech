@@ -92,7 +92,7 @@ const App = () => (
       <LanguageProvider>
         <TooltipProvider>
           <Toaster />
-          <Sonner />
+          <Sonner position="top-right" offset="68px" />
           <BrowserRouter
             future={{
               v7_startTransition: true,
