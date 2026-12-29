@@ -26,9 +26,14 @@ const Login = () => {
         body: JSON.stringify({ email, password })
       });
 
-      const data = await res.json();
+      if (res.status === 429) {
+        throw new Error("The server is temporarily rate-limiting requests (HTTP 429). Please wait 1 minute and try again.");
+      }
+
+      const contentType = res.headers.get("content-type") || "";
+      const data = contentType.includes("application/json") ? await res.json() : {};
       if (!res.ok) {
-        throw new Error(data.detail || "Invalid credentials");
+        throw new Error(data.detail || `Login failed (HTTP ${res.status})`);
       }
 
       login(data.user, data.token);
@@ -40,7 +45,11 @@ const Login = () => {
         navigate("/farmer/dashboard");
       }
     } catch (err: any) {
-      toast.error(err.message || "Login failed. Please check your credentials.");
+      const msg =
+        err?.message === "Failed to fetch"
+          ? "Could not reach the backend server (temporarily rate-limited or blocked by edge protection). Please close extra tabs, wait a minute, and try again."
+          : err?.message || "Login failed. Please check your credentials.";
+      toast.error(msg);
     } finally {
       setLoading(false);
     }

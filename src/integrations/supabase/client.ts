@@ -21,30 +21,108 @@ const notifyDatabaseChange = (table: string, eventType: string, data?: any) => {
 };
 
 // WebSocket Client for Real-Time Event Synchronization
+// - Only connects when authenticated (avoids unauthenticated reconnect storms on /login & landing pages)
+// - Uses capped exponential backoff with jitter + pauses on hidden/offline tabs so it can never trigger 429 storms
 class RealtimeWebSocketClient {
   ws: WebSocket | null = null;
-  reconnectTimeout: any = null;
-  pingInterval: any = null;
-  retryDelay: number = 3000;
+  reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  pingInterval: ReturnType<typeof setInterval> | null = null;
+  baseDelay = 10000;
+  maxDelay = 120000;
+  maxRetries = 5;
+  retryCount = 0;
+  manuallyClosed = false;
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      window.addEventListener("agri_auth_changed", () => {
+        if (getToken()) {
+          this.retryCount = 0;
+          this.manuallyClosed = false;
+          this.connect();
+        } else {
+          this.disconnect();
+        }
+      });
+      window.addEventListener("online", () => {
+        if (getToken() && !document.hidden) {
+          this.retryCount = 0;
+          this.connect();
+        }
+      });
+      window.addEventListener("beforeunload", () => this.disconnect());
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          this.clearTimers();
+        } else if (getToken() && !this.ws && this.retryCount < this.maxRetries) {
+          this.connect();
+        }
+      });
+    }
+  }
+
+  private clearTimers() {
+    if (this.pingInterval) {
+      clearInterval(this.pingInterval);
+      this.pingInterval = null;
+    }
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
+  }
+
+  disconnect() {
+    this.manuallyClosed = true;
+    this.clearTimers();
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+  }
+
+  private scheduleReconnect() {
+    if (this.manuallyClosed || !getToken()) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (this.retryCount >= this.maxRetries) return;
+
+    this.clearTimers();
+    const exp = Math.min(this.baseDelay * Math.pow(2, this.retryCount), this.maxDelay);
+    const jitter = Math.floor(Math.random() * 2500);
+    this.retryCount += 1;
+    this.reconnectTimeout = setTimeout(() => {
+      this.connect();
+    }, exp + jitter);
+  }
 
   connect() {
     if (typeof window === "undefined") return;
+    // Never open unauthenticated WebSocket connections (prevents 429 storms from login/landing tabs)
+    if (!getToken()) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    if (typeof document !== "undefined" && document.hidden) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
+    this.manuallyClosed = false;
     try {
       this.ws = new WebSocket(WS_BASE);
 
       this.ws.onopen = () => {
-        this.retryDelay = 3000; // Reset backoff upon successful connection
-        clearInterval(this.pingInterval);
+        this.retryCount = 0;
+        this.clearTimers();
         this.pingInterval = setInterval(() => {
           if (this.ws?.readyState === WebSocket.OPEN) {
             try {
               this.ws.send(JSON.stringify({ type: "ping" }));
-            } catch (e) {}
+            } catch {}
           }
-        }, 20000);
+        }, 25000);
       };
 
       this.ws.onmessage = (event) => {
@@ -53,16 +131,12 @@ class RealtimeWebSocketClient {
           if (payload && payload.table) {
             notifyDatabaseChange(payload.table, payload.event || "UPDATE", payload.data);
           }
-        } catch (e) {}
+        } catch {}
       };
 
       this.ws.onclose = () => {
-        clearInterval(this.pingInterval);
-        if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
-        this.reconnectTimeout = setTimeout(() => {
-          this.connect();
-        }, this.retryDelay);
-        this.retryDelay = Math.min(this.retryDelay * 1.5, 15000);
+        this.ws = null;
+        this.scheduleReconnect();
       };
 
       this.ws.onerror = () => {
@@ -70,18 +144,17 @@ class RealtimeWebSocketClient {
           this.ws.close();
         }
       };
-    } catch (e) {
-      if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
-      this.reconnectTimeout = setTimeout(() => {
-        this.connect();
-      }, this.retryDelay);
-      this.retryDelay = Math.min(this.retryDelay * 1.5, 15000);
+    } catch {
+      this.ws = null;
+      this.scheduleReconnect();
     }
   }
 }
 
 const wsClient = new RealtimeWebSocketClient();
-wsClient.connect();
+if (typeof window !== "undefined" && getToken()) {
+  wsClient.connect();
+}
 
 class QueryBuilder {
   table: string;

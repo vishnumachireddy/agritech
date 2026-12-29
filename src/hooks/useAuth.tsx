@@ -84,6 +84,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setUser(null);
         setRole(null);
         setToken(null);
+        window.dispatchEvent(new Event("agri_auth_changed"));
       }
     } catch (err: any) {
       clearTimeout(timeoutId);
@@ -114,6 +115,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(userData);
     setRole((userData.role as AppRole) || "farmer");
     setLoading(false);
+    window.dispatchEvent(new Event("agri_auth_changed"));
   };
 
   const signOut = async () => {
@@ -125,6 +127,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setRole(null);
     setToken(null);
     setLoading(false);
+    window.dispatchEvent(new Event("agri_auth_changed"));
   };
 
   const refreshProfile = async () => {
