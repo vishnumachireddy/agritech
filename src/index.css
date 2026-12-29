@@ -96,14 +96,14 @@
     @apply border-border;
   }
   html {
-    overflow-x: hidden;
+    overflow-x: clip;
     width: 100%;
     -webkit-text-size-adjust: 100%;
   }
   body {
     @apply bg-background text-foreground font-sans;
     font-family: 'Inter', 'Noto Sans Telugu', system-ui, sans-serif;
-    overflow-x: hidden;
+    overflow-x: clip;
     width: 100%;
     min-height: 100%;
     line-height: 1.5;

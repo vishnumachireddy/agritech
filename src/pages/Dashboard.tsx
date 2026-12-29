@@ -149,7 +149,7 @@ const Dashboard = () => {
   ];
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-4 animate-fade-in">
       {/* Hero */}
       <div className="agri-gradient rounded-2xl p-5 sm:p-6 md:p-8 text-primary-foreground">
         <p className="text-xs font-medium text-primary-foreground/80 mb-2">
@@ -220,7 +220,7 @@ const Dashboard = () => {
       </div>
 
       {/* Bottom row */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
         {/* Decision Score */}
         <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -260,7 +260,7 @@ const Dashboard = () => {
       </div>
 
       {/* Decision Trace */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
         <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h3 className="font-display font-semibold text-base">Farm Decision Summary</h3>

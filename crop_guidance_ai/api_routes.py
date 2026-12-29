@@ -906,38 +906,41 @@ async def dispatch_bulk_order_lifecycle_email(order: dict, event_type: str):
 
 @router.post("/api/auth/register")
 async def register(req: RegisterRequest):
+    clean_email = req.email.strip().lower()
     existing = None
-    try:
-        existing = await profiles_collection.find_one({"email": req.email})
-    except Exception as e:
-        print(f"MongoDB query fallback for existing user: {e}")
+    if _db_mod.is_mongo_online:
+        try:
+            existing = await profiles_collection.find_one({"email": clean_email})
+        except Exception as e:
+            _db_mod.mark_mongo_offline()
+            print(f"MongoDB query fallback for existing user: {e}")
 
     if not existing:
-        existing = next((u for u in IN_MEMORY_USERS if u["email"] == req.email), None)
+        existing = next((u for u in IN_MEMORY_USERS if u["email"].lower() == clean_email), None)
 
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
 
     if req.otp:
-        clean_email = req.email.strip().lower()
         clean_otp = req.otp.strip()
         record = OTP_STORE.get(clean_email)
         if not record and _db_mod.is_mongo_online:
             try:
                 record = await db.get_collection("auth_otps").find_one({"email": clean_email})
             except Exception:
-                pass
+                _db_mod.mark_mongo_offline()
         if not record or str(record.get("otp")).strip() != clean_otp:
             raise HTTPException(status_code=400, detail="Invalid verification code. Please check your email.")
         if datetime.utcnow() > record.get("expires_at", datetime.min):
             raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new OTP.")
     
     user_id = str(uuid.uuid4())
-    hashed_pw = get_password_hash(req.password)
+    # Run CPU-intensive bcrypt hashing off the async event loop so concurrent logins never stall
+    hashed_pw = await asyncio.to_thread(get_password_hash, req.password)
     
     new_user = {
         "id": user_id,
-        "email": req.email,
+        "email": clean_email,
         "password": hashed_pw,
         "full_name": req.full_name,
         "role": req.role,
@@ -958,10 +961,12 @@ async def register(req: RegisterRequest):
         "created_at": datetime.utcnow().isoformat()
     }
 
-    try:
-        await profiles_collection.insert_one(dict(new_user))
-    except Exception as e:
-        print(f"MongoDB insert warning for user profile: {e}")
+    if _db_mod.is_mongo_online:
+        try:
+            await profiles_collection.insert_one(dict(new_user))
+        except Exception as e:
+            _db_mod.mark_mongo_offline()
+            print(f"MongoDB insert warning for user profile: {e}")
 
     user_dict = dict(new_user)
     user_dict.pop("_id", None)
@@ -980,23 +985,25 @@ async def register(req: RegisterRequest):
 async def login(req: LoginRequest):
     clean_email = req.email.strip().lower()
 
-    # Fast-path: Check demo users in-memory for instant 0ms demo logins
+    # Fast-path: Check demo users in-memory off the event loop for instant demo logins
     demo_user = next((u for u in IN_MEMORY_USERS if u["email"].lower() == clean_email), None)
-    if demo_user and verify_password(req.password, demo_user.get("password", "")):
+    if demo_user and await asyncio.to_thread(verify_password, req.password, demo_user.get("password", "")):
         token = create_access_token({"sub": demo_user["id"], "role": demo_user["role"]})
         safe_user = {k: v for k, v in demo_user.items() if k not in ("password", "_id")}
         return {"token": token, "user": safe_user}
 
     user = None
-    try:
-        user = await profiles_collection.find_one({"email": clean_email})
-    except Exception as e:
-        print(f"MongoDB query fallback for login: {e}")
+    if _db_mod.is_mongo_online:
+        try:
+            user = await profiles_collection.find_one({"email": clean_email})
+        except Exception as e:
+            _db_mod.mark_mongo_offline()
+            print(f"MongoDB query fallback for login: {e}")
 
     if not user:
         user = demo_user
 
-    if not user or not verify_password(req.password, user.get("password", "")):
+    if not user or not await asyncio.to_thread(verify_password, req.password, user.get("password", "")):
         raise HTTPException(status_code=400, detail="Invalid credentials. Please check email and password.")
 
     token = create_access_token({"sub": user["id"], "role": user["role"]})
@@ -1016,10 +1023,12 @@ async def get_me(authorization: Optional[str] = Header(None), user_id: Optional[
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     user = None
-    try:
-        user = await profiles_collection.find_one({"id": target_id}, {"_id": 0, "password": 0})
-    except Exception as e:
-        print(f"MongoDB query fallback for me endpoint: {e}")
+    if _db_mod.is_mongo_online:
+        try:
+            user = await profiles_collection.find_one({"id": target_id}, {"_id": 0, "password": 0})
+        except Exception as e:
+            _db_mod.mark_mongo_offline()
+            print(f"MongoDB query fallback for me endpoint: {e}")
 
     if not user:
         user = next((u for u in IN_MEMORY_USERS if u["id"] == target_id), None)

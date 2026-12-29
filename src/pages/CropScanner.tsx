@@ -320,9 +320,9 @@ const CropScanner = () => {
       </div>
       <p className="text-xs sm:text-sm text-muted-foreground -mt-3">Upload or capture a leaf photo to inspect disease symptoms, severity, and treatment options.</p>
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 sm:gap-6">
-        {/* Upload Section */}
-        <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border h-fit">
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 sm:gap-5 items-start">
+        {/* Upload Section — sticky so no empty void appears underneath when report is tall */}
+        <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-5 card-shadow border border-border h-fit lg:sticky lg:top-[4.5rem] lg:self-start">
           <h2 className="font-semibold text-sm mb-4">1. Capture or Upload Image</h2>
 
           <div className="mb-4 space-y-2">

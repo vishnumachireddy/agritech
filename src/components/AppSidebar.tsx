@@ -56,7 +56,7 @@ const AppSidebar = ({ isMobile = false, onClose }: AppSidebarProps) => {
               key={item.to}
               to={item.to}
               onClick={handleLinkClick}
-              className={`flex items-center gap-3 px-3.5 py-3 sm:py-2.5 rounded-lg text-sm font-medium transition-colors ${
+              className={`flex items-center gap-3 px-3.5 py-2.5 sm:py-2 rounded-lg text-sm font-medium transition-colors ${
                 isActive
                   ? "bg-accent text-primary font-semibold shadow-2xs"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -87,7 +87,7 @@ const AppSidebar = ({ isMobile = false, onClose }: AppSidebarProps) => {
   }
 
   return (
-    <aside className="hidden lg:flex w-52 sticky top-14 h-[calc(100vh-3.5rem)] self-start bg-card border-r border-border flex-col py-4 px-3 shrink-0">
+    <aside className="hidden lg:flex w-52 sticky top-14 h-[calc(100vh-3.5rem)] self-start bg-card border-r border-border flex-col py-3 px-2.5 shrink-0">
       {content}
     </aside>
   );

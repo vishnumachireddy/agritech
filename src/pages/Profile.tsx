@@ -284,9 +284,9 @@ const UnifiedProfile = () => {
                 )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-                {/* SIDEBAR & PHOTO */}
-                <div className="md:col-span-1 space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-5 items-start">
+                {/* SIDEBAR & PHOTO — sticky alongside longer profile forms */}
+                <div className="md:col-span-1 space-y-4 md:sticky md:top-[4.5rem] md:self-start">
                     <Card className="text-center overflow-hidden border-border/60">
                         <div className="h-24 bg-gradient-to-r from-primary/80 to-primary-focus w-full"></div>
                         <CardContent className="pt-0 relative px-6 pb-6">

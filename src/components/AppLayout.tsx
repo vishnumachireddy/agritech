@@ -102,7 +102,7 @@ const AppLayout = ({ children }: { children: ReactNode }) => {
       {/* Main Body with persistent sticky desktop sidebar */}
       <div className="flex flex-1 min-w-0 items-stretch">
         <AppSidebar />
-        <main className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 md:p-6">
+        <main className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 lg:p-5">
           {children}
         </main>
       </div>

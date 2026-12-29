@@ -15,15 +15,21 @@ const Login = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [slowNotice, setSlowNotice] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setSlowNotice(false);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+    const slowTimer = setTimeout(() => setSlowNotice(true), 4000);
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email: email.trim(), password }),
+        signal: controller.signal,
       });
 
       if (res.status === 429) {
@@ -46,11 +52,16 @@ const Login = () => {
       }
     } catch (err: any) {
       const msg =
-        err?.message === "Failed to fetch"
+        err?.name === "AbortError"
+          ? "Login timed out while the server was waking up. Please try again in a few seconds."
+          : err?.message === "Failed to fetch"
           ? "Could not reach the backend server (temporarily rate-limited or blocked by edge protection). Please close extra tabs, wait a minute, and try again."
           : err?.message || "Login failed. Please check your credentials.";
       toast.error(msg);
     } finally {
+      clearTimeout(timeoutId);
+      clearTimeout(slowTimer);
+      setSlowNotice(false);
       setLoading(false);
     }
   };
@@ -85,7 +96,7 @@ const Login = () => {
               {loading ? (
                 <>
                   <AgriLoaderIcon variant="sprout" size="xs" className="mr-1.5" />
-                  Signing in...
+                  {slowNotice ? "Waking up server..." : "Signing in..."}
                 </>
               ) : (
                 "Sign In"

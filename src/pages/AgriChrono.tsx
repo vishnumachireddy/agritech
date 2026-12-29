@@ -252,7 +252,7 @@ const AgriChrono = () => {
   };
 
   return (
-    <div className="animate-fade-in space-y-6 pb-8">
+    <div className="animate-fade-in space-y-4 pb-4">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
           <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
@@ -272,9 +272,9 @@ const AgriChrono = () => {
         </Badge>
       </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Configuration Panel */}
-        <div className="lg:col-span-4 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
+        {/* Left Configuration Panel — sticky so no empty void appears underneath while scrolling stages */}
+        <div className="lg:col-span-4 space-y-3 lg:sticky lg:top-[4.5rem] lg:self-start">
           <Card className="border-border card-shadow">
             <CardHeader className="pb-4">
               <CardTitle className="text-base flex items-center gap-2">
@@ -391,7 +391,7 @@ const AgriChrono = () => {
         </div>
 
         {/* Right Timeline Panel */}
-        <div className="lg:col-span-8 space-y-5">
+        <div className="lg:col-span-8 space-y-3.5">
           {!isActive ? (
             <Card className="border-dashed border-border">
               <CardContent className="py-10 text-center space-y-2">
@@ -442,7 +442,7 @@ const AgriChrono = () => {
                 </CardContent>
               </Card>
 
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-stretch">
                 {schedule.stages.map((stage) => {
                   const Icon = stage.icon;
                   const isCompleted = stage.status === "completed";
@@ -450,7 +450,7 @@ const AgriChrono = () => {
                   return (
                     <Card
                       key={stage.id}
-                      className={`border transition-colors ${
+                      className={`border transition-colors flex flex-col ${
                         isCurrent
                           ? "border-primary bg-primary/5 card-shadow-hover"
                           : isCompleted
@@ -458,7 +458,7 @@ const AgriChrono = () => {
                           : "border-border bg-muted/20"
                       }`}
                     >
-                      <CardContent className="p-4 space-y-3">
+                      <CardContent className="p-3.5 space-y-2.5 flex-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
                             <div
