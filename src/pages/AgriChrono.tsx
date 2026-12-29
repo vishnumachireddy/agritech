@@ -12,6 +12,7 @@ import {
   Activity,
   Zap,
   CheckCircle2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -287,28 +288,27 @@ const AgriChrono = () => {
             <CardContent className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-foreground">Crop Variety</label>
-                <select
-                  translate="no"
-                  value={selectedCrop}
-                  onChange={(e) => handleCropChange(e.target.value)}
-                  className="notranslate w-full h-10 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                >
-                  {CROPS.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                  <option value="custom">Other (Enter manually)</option>
-                </select>
-                {selectedCrop === "custom" && (
-                  <div className="grid grid-cols-3 gap-2 pt-1">
-                    <input
-                      type="text"
-                      value={customCropName}
-                      onChange={(e) => setCustomCropName(e.target.value)}
-                      placeholder="Crop name"
-                      className="col-span-2 h-9 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                    />
+                {selectedCrop === "custom" ? (
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="relative col-span-2">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={customCropName}
+                        onChange={(e) => setCustomCropName(e.target.value)}
+                        placeholder="Enter crop name"
+                        className="w-full h-10 bg-background border border-input rounded-lg px-3 pr-8 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleCropChange(CROPS[0].id)}
+                        title="Back to crop list"
+                        aria-label="Back to crop list"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                     <input
                       type="number"
                       min="30"
@@ -317,9 +317,23 @@ const AgriChrono = () => {
                       onChange={(e) => setCustomDurationDays(e.target.value)}
                       placeholder="Days"
                       title="Expected cycle duration in days"
-                      className="h-9 bg-background border border-input rounded-lg px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                      className="h-10 bg-background border border-input rounded-lg px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                     />
                   </div>
+                ) : (
+                  <select
+                    translate="no"
+                    value={selectedCrop}
+                    onChange={(e) => handleCropChange(e.target.value)}
+                    className="notranslate w-full h-10 bg-background border border-input rounded-lg px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    {CROPS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                    <option value="custom">Other (Enter manually)</option>
+                  </select>
                 )}
               </div>
 

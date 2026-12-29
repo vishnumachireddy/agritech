@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { X } from "lucide-react";
 import { API_BASE } from "@/config";
 
 const cropOptions = [
@@ -247,55 +248,81 @@ const Register = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-2">
                     <Label htmlFor="primaryCrop">Primary Crop</Label>
-                    <select
-                      id="primaryCrop"
-                      translate="no"
-                      value={primaryCrop}
-                      onChange={(e) => setPrimaryCrop(e.target.value)}
-                      required
-                      className={nativeSelectClass}
-                    >
-                      <option value="">Select crop...</option>
-                      {cropOptions.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                      <option value={MANUAL_OPTION}>Other (Enter manually)</option>
-                    </select>
-                    {primaryCrop === MANUAL_OPTION && (
-                      <Input
-                        id="primaryCropCustom"
-                        value={primaryCropCustom}
-                        onChange={(e) => setPrimaryCropCustom(e.target.value)}
-                        placeholder="Type crop name (e.g. Black Gram, Papaya)"
+                    {primaryCrop === MANUAL_OPTION ? (
+                      <div className="relative">
+                        <Input
+                          id="primaryCrop"
+                          autoFocus
+                          value={primaryCropCustom}
+                          onChange={(e) => setPrimaryCropCustom(e.target.value)}
+                          placeholder="Enter crop name (e.g. Black Gram)"
+                          required
+                          className="h-10 text-sm pr-9"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => { setPrimaryCrop(""); setPrimaryCropCustom(""); }}
+                          title="Back to crop list"
+                          aria-label="Back to crop list"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <select
+                        id="primaryCrop"
+                        translate="no"
+                        value={primaryCrop}
+                        onChange={(e) => setPrimaryCrop(e.target.value)}
                         required
-                        className="h-10 text-sm"
-                      />
+                        className={nativeSelectClass}
+                      >
+                        <option value="">Select crop...</option>
+                        {cropOptions.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                        <option value={MANUAL_OPTION}>Other (Enter manually)</option>
+                      </select>
                     )}
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="secondaryCrop">Secondary Crop (optional)</Label>
-                    <select
-                      id="secondaryCrop"
-                      translate="no"
-                      value={secondaryCrop}
-                      onChange={(e) => setSecondaryCrop(e.target.value)}
-                      className={nativeSelectClass}
-                    >
-                      <option value="">Select crop...</option>
-                      <option value="none">None</option>
-                      {cropOptions.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                      <option value={MANUAL_OPTION}>Other (Enter manually)</option>
-                    </select>
-                    {secondaryCrop === MANUAL_OPTION && (
-                      <Input
-                        id="secondaryCropCustom"
-                        value={secondaryCropCustom}
-                        onChange={(e) => setSecondaryCropCustom(e.target.value)}
-                        placeholder="Type secondary crop name"
-                        className="h-10 text-sm"
-                      />
+                    {secondaryCrop === MANUAL_OPTION ? (
+                      <div className="relative">
+                        <Input
+                          id="secondaryCrop"
+                          autoFocus
+                          value={secondaryCropCustom}
+                          onChange={(e) => setSecondaryCropCustom(e.target.value)}
+                          placeholder="Enter secondary crop name"
+                          className="h-10 text-sm pr-9"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => { setSecondaryCrop(""); setSecondaryCropCustom(""); }}
+                          title="Back to crop list"
+                          aria-label="Back to crop list"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <select
+                        id="secondaryCrop"
+                        translate="no"
+                        value={secondaryCrop}
+                        onChange={(e) => setSecondaryCrop(e.target.value)}
+                        className={nativeSelectClass}
+                      >
+                        <option value="">Select crop...</option>
+                        <option value="none">None</option>
+                        {cropOptions.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                        <option value={MANUAL_OPTION}>Other (Enter manually)</option>
+                      </select>
                     )}
                   </div>
                   <div className="space-y-2">

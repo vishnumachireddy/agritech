@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { Upload, Camera, ScanLine, AlertTriangle, CheckCircle, ShieldAlert, Sparkles, Zap } from "lucide-react";
+import { Upload, Camera, ScanLine, AlertTriangle, CheckCircle, ShieldAlert, Sparkles, Zap, X } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -327,38 +327,51 @@ const CropScanner = () => {
 
           <div className="mb-4 space-y-2">
             <label className="text-xs font-bold text-muted-foreground uppercase block">Optional: Select Crop Type</label>
-            <select
-              translate="no"
-              value={["", "Tomato", "Potato", "Rice", "Cotton", "Maize", "Chilli", "Groundnut", "Wheat", "Sugarcane"].includes(selectedCrop) ? selectedCrop : "__manual__"}
-              onChange={(e) => {
-                if (e.target.value === "__manual__") {
-                  setSelectedCrop("Custom crop");
-                } else {
-                  setSelectedCrop(e.target.value);
-                }
-              }}
-              className="notranslate w-full bg-muted/50 border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-            >
-              <option value="">Auto-Detect Crop</option>
-              <option value="Tomato">Tomato</option>
-              <option value="Potato">Potato</option>
-              <option value="Rice">Rice</option>
-              <option value="Cotton">Cotton</option>
-              <option value="Maize">Maize</option>
-              <option value="Chilli">Chilli</option>
-              <option value="Groundnut">Groundnut</option>
-              <option value="Wheat">Wheat</option>
-              <option value="Sugarcane">Sugarcane</option>
-              <option value="__manual__">Other (Enter manually)</option>
-            </select>
-            {selectedCrop && !["Tomato", "Potato", "Rice", "Cotton", "Maize", "Chilli", "Groundnut", "Wheat", "Sugarcane"].includes(selectedCrop) && (
-              <input
-                type="text"
-                value={selectedCrop === "Custom crop" ? "" : selectedCrop}
-                onChange={(e) => setSelectedCrop(e.target.value)}
-                placeholder="Enter crop name manually (e.g. Turmeric, Banana)"
-                className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-              />
+            {selectedCrop && !["Tomato", "Potato", "Rice", "Cotton", "Maize", "Chilli", "Groundnut", "Wheat", "Sugarcane"].includes(selectedCrop) ? (
+              <div className="relative">
+                <input
+                  type="text"
+                  autoFocus
+                  value={selectedCrop === "Custom crop" ? "" : selectedCrop}
+                  onChange={(e) => setSelectedCrop(e.target.value)}
+                  placeholder="Enter crop name (e.g. Turmeric, Banana)"
+                  className="w-full bg-background border border-input rounded-lg px-3 pr-9 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedCrop("")}
+                  title="Back to crop list"
+                  aria-label="Back to crop list"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <select
+                translate="no"
+                value={selectedCrop}
+                onChange={(e) => {
+                  if (e.target.value === "__manual__") {
+                    setSelectedCrop("Custom crop");
+                  } else {
+                    setSelectedCrop(e.target.value);
+                  }
+                }}
+                className="notranslate w-full bg-muted/50 border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+              >
+                <option value="">Auto-Detect Crop</option>
+                <option value="Tomato">Tomato</option>
+                <option value="Potato">Potato</option>
+                <option value="Rice">Rice</option>
+                <option value="Cotton">Cotton</option>
+                <option value="Maize">Maize</option>
+                <option value="Chilli">Chilli</option>
+                <option value="Groundnut">Groundnut</option>
+                <option value="Wheat">Wheat</option>
+                <option value="Sugarcane">Sugarcane</option>
+                <option value="__manual__">Other (Enter manually)</option>
+              </select>
             )}
           </div>
 

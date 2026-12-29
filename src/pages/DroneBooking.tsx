@@ -21,6 +21,7 @@ import {
   Plane,
   RefreshCw,
   Sparkles,
+  X,
   XCircle,
 } from "lucide-react";
 import { AgriLoader, AgriLoaderIcon } from "@/components/ui/agri-loader";
@@ -423,36 +424,49 @@ const DroneBooking = () => {
                   "Groundnut",
                 ];
                 const isCustom = crop === "__manual__" || (crop !== "" && !presetCrops.includes(crop));
-                return (
-                  <>
-                    <select
-                      id="crop"
-                      translate="no"
-                      value={isCustom ? "__manual__" : crop}
-                      onChange={(e) => {
-                        if (e.target.value === "__manual__") {
-                          setCrop("__manual__");
-                        } else {
-                          setCrop(e.target.value);
-                        }
-                      }}
-                      className="notranslate flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-                    >
-                      {presetCrops.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                      <option value="__manual__">Other (Enter manually)</option>
-                    </select>
-                    {isCustom && (
+                if (isCustom) {
+                  return (
+                    <div className="relative">
                       <Input
-                        id="crop_manual"
+                        id="crop"
+                        autoFocus
                         value={crop === "__manual__" ? "" : crop}
                         onChange={(e) => setCrop(e.target.value)}
-                        placeholder="Type crop name (e.g. Turmeric, Banana)"
+                        placeholder="Enter crop name (e.g. Turmeric, Banana)"
                         required
+                        className="pr-9"
                       />
-                    )}
-                  </>
+                      <button
+                        type="button"
+                        onClick={() => setCrop(presetCrops[0])}
+                        title="Back to crop list"
+                        aria-label="Back to crop list"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                }
+                return (
+                  <select
+                    id="crop"
+                    translate="no"
+                    value={crop}
+                    onChange={(e) => {
+                      if (e.target.value === "__manual__") {
+                        setCrop("__manual__");
+                      } else {
+                        setCrop(e.target.value);
+                      }
+                    }}
+                    className="notranslate flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+                  >
+                    {presetCrops.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                    <option value="__manual__">Other (Enter manually)</option>
+                  </select>
                 );
               })()}
             </div>
