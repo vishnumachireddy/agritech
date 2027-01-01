@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { mergeFarmerProfiles } from "@/lib/farmers";
 import MarketplaceStats from "@/components/marketplace/MarketplaceStats";
 import MarketplaceFilters from "@/components/marketplace/MarketplaceFilters";
 import CropCard, { type MarketCrop } from "@/components/marketplace/CropCard";
@@ -79,97 +80,54 @@ const Marketplace = () => {
 
       let merged: MarketCrop[] = [];
 
-      // 1. Map directly from crops collection in MongoDB
+      // 1. Map directly from real active crops collection
       if (dbCrops.length > 0) {
-        merged = dbCrops.map((c: any) => {
-          const farmer = profileMap.get(c.farmer_id);
-          const farmerDetail = detailsMap.get(c.farmer_id);
-          let distance_km: number | null = null;
-          if (consumerLoc && farmerDetail?.latitude && farmerDetail?.longitude) {
-            distance_km = haversine(consumerLoc.lat, consumerLoc.lng, farmerDetail.latitude, farmerDetail.longitude);
-          }
-          return {
-            farmer_id: c.farmer_id || "farmer-demo-1",
-            farmer_name: c.farmer_name || farmer?.full_name || "Organic Producer",
-            region: c.location || farmer?.region || "Andhra Pradesh",
-            crop_name: c.name || c.crop_type || "Organic Crop",
-            total_yield: c.quantity || 1000,
-            expected_price: c.price || 50,
-            farming_type: farmerDetail?.farming_type || "Organic",
-            latitude: farmerDetail?.latitude || 15.7747,
-            longitude: farmerDetail?.longitude || 78.0557,
-            demand_level: (counts[c.name] || 0) >= 3 ? "high" as const : "stable" as const,
-            distance_km,
-          };
-        });
-      }
-
-      // 2. Fallback to synthesizing from farmer_details if crops collection was empty
-      if (merged.length === 0 && profiles.length > 0) {
-        merged = profiles
-          .filter((p: any) => detailsMap.has(p.id))
-          .map((p: any) => {
-            const d = detailsMap.get(p.id) as any;
-            const cropName = d.primary_crop || "Rice";
+        merged = dbCrops
+          .filter((c: any) => Boolean(c.farmer_id))
+          .map((c: any) => {
+            const farmer = profileMap.get(c.farmer_id);
+            const farmerDetail = detailsMap.get(c.farmer_id);
+            const lat = typeof farmerDetail?.latitude === "number" ? farmerDetail.latitude : null;
+            const lng = typeof farmerDetail?.longitude === "number" ? farmerDetail.longitude : null;
+            let distance_km: number | null = null;
+            if (consumerLoc && lat !== null && lng !== null) {
+              distance_km = haversine(consumerLoc.lat, consumerLoc.lng, lat, lng);
+            }
+            const cropName = c.name || c.crop_name || c.crop_type || "Produce";
             return {
-              farmer_id: p.id,
-              farmer_name: p.full_name,
-              region: p.region || "Andhra Pradesh",
+              farmer_id: String(c.farmer_id),
+              farmer_name: c.farmer_name || farmer?.full_name || "Registered farmer",
+              region: c.location || c.region || farmer?.region || null,
               crop_name: cropName,
-              total_yield: d.total_yield || 5000,
-              expected_price: d.expected_price || 60,
-              farming_type: d.farming_type || "Organic",
-              latitude: d.latitude || 15.7747,
-              longitude: d.longitude || 78.0557,
+              total_yield: Number(c.quantity ?? c.available_quantity ?? 0),
+              expected_price: Number(c.price ?? c.expected_price ?? 0),
+              farming_type: farmerDetail?.farming_type || farmer?.farming_type || "Not specified",
+              latitude: lat,
+              longitude: lng,
               demand_level: (counts[cropName] || 0) >= 3 ? "high" as const : "stable" as const,
-              distance_km: null,
+              distance_km,
             };
           });
       }
 
-      // 3. Fallback demo data if both were empty
-      if (merged.length === 0) {
-        merged = [
-          {
-            farmer_id: "farmer-demo-1",
-            farmer_name: "Kurnool Organic Collective",
-            region: "Andhra Pradesh",
-            crop_name: "Organic Sona Masoori Rice",
-            total_yield: 1200,
-            expected_price: 55,
-            farming_type: "Organic",
-            latitude: 15.7747,
-            longitude: 78.0557,
-            demand_level: "high",
-            distance_km: null
-          },
-          {
-            farmer_id: "farmer-demo-1",
-            farmer_name: "Rayalaseema Cotton Farmers",
-            region: "Andhra Pradesh",
-            crop_name: "Raw Organic Cotton Bales",
-            total_yield: 800,
-            expected_price: 120,
-            farming_type: "Organic",
-            latitude: 15.7747,
-            longitude: 78.0557,
-            demand_level: "stable",
-            distance_km: null
-          },
-          {
-            farmer_id: "farmer-demo-2",
-            farmer_name: "Suresh Patel",
-            region: "Maharashtra",
-            crop_name: "Fresh Harvest Sharbati Wheat",
-            total_yield: 2500,
-            expected_price: 42,
-            farming_type: "Conventional",
-            latitude: 19.9975,
-            longitude: 73.7898,
-            demand_level: "high",
-            distance_km: null
-          }
-        ];
+      // 2. If no crop listings exist yet, build offerings from registered farmer profiles dynamically
+      if (merged.length === 0 && profiles.length > 0) {
+        const mergedFarmers = mergeFarmerProfiles(profiles, details, []);
+        merged = mergedFarmers
+          .filter((f) => Boolean(f.primary_crop))
+          .map((f) => ({
+            farmer_id: f.id,
+            farmer_name: f.full_name,
+            region: f.region,
+            crop_name: f.primary_crop as string,
+            total_yield: f.total_yield ?? 0,
+            expected_price: f.expected_price ?? 0,
+            farming_type: f.farming_type || "Not specified",
+            latitude: f.latitude,
+            longitude: f.longitude,
+            demand_level: (counts[f.primary_crop as string] || 0) >= 3 ? "high" as const : "stable" as const,
+            distance_km: null,
+          }));
       }
 
       setItems(merged);

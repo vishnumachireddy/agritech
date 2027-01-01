@@ -21,23 +21,26 @@ const Irrigation = () => {
         return;
       }
 
-      // Get farmer water availability
+      // Get farmer water availability from farmer_details or profile fallback
       const { data: fd } = await supabase.from("farmer_details")
         .select("water_availability, land_area")
         .eq("user_id", user.id)
         .single();
 
-      if (fd) {
-        setWaterAvailability(fd.water_availability);
-        // Derive irrigation metrics from farmer data
-        const landArea = fd.land_area || 1;
+      const resolvedWater = fd?.water_availability || user.water_availability || "";
+      const resolvedArea = Number(fd?.land_area ?? user.land_area ?? user.total_land_area ?? 0);
+
+      if (resolvedWater || resolvedArea > 0) {
+        const waterLevel = resolvedWater || "Medium";
+        setWaterAvailability(waterLevel);
+        const landArea = resolvedArea > 0 ? resolvedArea : 1;
         const waterMap: Record<string, number> = { Low: 30, Medium: 47, High: 65 };
         const recMap: Record<string, number> = { Low: 350, Medium: 228, High: 150 };
         const savingsMap: Record<string, number> = { Low: 15, Medium: 27, High: 40 };
 
-        setSoilMoisture(waterMap[fd.water_availability] || 47);
-        setRecommendedWater(Math.round((recMap[fd.water_availability] || 228) * landArea));
-        setWaterSavings(savingsMap[fd.water_availability] || 27);
+        setSoilMoisture(waterMap[waterLevel] || 47);
+        setRecommendedWater(Math.round((recMap[waterLevel] || 228) * landArea));
+        setWaterSavings(savingsMap[waterLevel] || 27);
       }
 
       // Get weather rainfall data for chart

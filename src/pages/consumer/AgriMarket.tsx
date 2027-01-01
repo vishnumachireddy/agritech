@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { toast } from "sonner";
 import { MapPin, IndianRupee, Package, Wheat, ShoppingCart } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { mergeFarmerProfiles } from "@/lib/farmers";
 import { contextService } from "@/services/voice/ContextService";
 
 interface MarketItem {
@@ -38,31 +39,50 @@ const AgriMarket = () => {
 
   useEffect(() => {
     const fetchData = async () => {
-      const { data: profiles } = await supabase
-        .rpc("get_public_farmer_profiles");
+      try {
+        const [profilesRes, detailsRes, cropsRes] = await Promise.all([
+          supabase.rpc("get_public_farmer_profiles"),
+          supabase.from("farmer_details").select("*"),
+          supabase.from("crops").select("*"),
+        ]);
 
-      if (!profiles?.length) { setLoading(false); return; }
+        const profiles = Array.isArray(profilesRes.data) ? profilesRes.data : [];
+        const details = Array.isArray(detailsRes.data) ? detailsRes.data : [];
+        const cropsList = Array.isArray(cropsRes.data) ? cropsRes.data : [];
 
-      const { data: details } = await supabase.from("farmer_details").select("*");
-      const detailsMap = new Map((details || []).map((d: any) => [d.user_id, d]));
+        const mergedFarmers = mergeFarmerProfiles(profiles, details, cropsList);
+        const itemsFromFarmers: MarketItem[] = [];
 
-      const merged: MarketItem[] = profiles
-        .filter((p) => detailsMap.has(p.id))
-        .map((p) => {
-          const d = detailsMap.get(p.id) as any;
-          return {
-            farmer_id: p.id,
-            farmer_name: p.full_name,
-            region: p.region,
-            crop_name: d.primary_crop as string,
-            total_yield: d.total_yield as number,
-            expected_price: d.expected_price as number,
-            farming_type: d.farming_type as string,
-          };
-        });
+        for (const farmer of mergedFarmers) {
+          if (farmer.listings.length > 0) {
+            for (const listing of farmer.listings) {
+              itemsFromFarmers.push({
+                farmer_id: farmer.id,
+                farmer_name: farmer.full_name,
+                region: listing.location || listing.region || farmer.region,
+                crop_name: listing.name || listing.crop_name || listing.crop_type || "Produce",
+                total_yield: Number(listing.available_quantity ?? listing.quantity ?? 0),
+                expected_price: Number(listing.price ?? listing.expected_price ?? 0),
+                farming_type: farmer.farming_type || "Not specified",
+              });
+            }
+          } else if (farmer.primary_crop) {
+            itemsFromFarmers.push({
+              farmer_id: farmer.id,
+              farmer_name: farmer.full_name,
+              region: farmer.region,
+              crop_name: farmer.primary_crop,
+              total_yield: farmer.total_yield ?? 0,
+              expected_price: farmer.expected_price ?? 0,
+              farming_type: farmer.farming_type || "Not specified",
+            });
+          }
+        }
 
-      setItems(merged);
-      setLoading(false);
+        setItems(itemsFromFarmers);
+      } finally {
+        setLoading(false);
+      }
     };
     fetchData();
   }, []);

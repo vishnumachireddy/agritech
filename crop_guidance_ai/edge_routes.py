@@ -494,7 +494,7 @@ async def compare_weather_sources(req: WeatherRequest):
 
 class WeatherAlertEmailRequest(BaseModel):
     email: str
-    user_id: Optional[str] = "farmer-demo-1"
+    user_id: Optional[str] = None
     farmer_name: Optional[str] = "Verified Farmer"
     location_name: Optional[str] = "Your Farm Location"
     alert_title: Optional[str] = "Sudden Weather Change Detected"
@@ -671,19 +671,20 @@ async def execute_proactive_weather_monitoring(force_check: bool = False) -> dic
         except Exception as e:
             logger.warning("Error querying farmers for proactive weather scan: %s", e)
 
-    # Fallback to configured alert address only if DB offline / no farmers loaded
+    # Fall back only when an explicit DEFAULT_ALERT_EMAIL is configured in env (never fabricate demo farmers)
     if not farmers_to_scan:
         fallback_email = os.getenv("DEFAULT_ALERT_EMAIL", "").strip()
-        farmers_to_scan = [
-            {
-                "id": "farmer-demo-1",
-                "email": fallback_email or "farmer@agri.com",
-                "full_name": "Demo Farmer",
-                "region": "Kurnool, Andhra Pradesh",
-                "lat": 15.8281,
-                "lon": 78.0373
-            }
-        ]
+        if fallback_email and "@" in fallback_email:
+            farmers_to_scan = [
+                {
+                    "id": "configured-alert-recipient",
+                    "email": fallback_email,
+                    "full_name": "Configured Alert Recipient",
+                    "region": "Andhra Pradesh",
+                    "lat": 15.8281,
+                    "lon": 78.0373,
+                }
+            ]
 
     for farmer in farmers_to_scan:
         farmer_email = farmer.get("email")

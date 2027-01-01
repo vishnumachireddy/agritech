@@ -110,7 +110,22 @@ const Traceability = () => {
             .eq("user_id", order.farmer_id)
             .maybeSingle();
 
-          fd = (farmerData as FarmerDetail | null) || null;
+          if (farmerData) {
+            fd = farmerData as FarmerDetail;
+          } else {
+            const { data: publicProfiles } = await supabase.rpc("get_public_farmer_profiles");
+            const matched = Array.isArray(publicProfiles)
+              ? publicProfiles.find((p: any) => p.id === order.farmer_id)
+              : null;
+            if (matched) {
+              fd = {
+                latitude: null,
+                longitude: null,
+                farming_type: matched.farming_type || "Not specified",
+                primary_crop: matched.primary_crop || "",
+              };
+            }
+          }
         }
         setFarmerDetail(fd);
       } catch (err) {

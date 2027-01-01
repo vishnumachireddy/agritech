@@ -166,7 +166,7 @@ def test_proactive_weather_monitoring_endpoint():
     assert data["success"] is True
     assert "summary" in data
     summary = data["summary"]
-    assert summary["scanned_farmers"] >= 1
+    assert isinstance(summary["scanned_farmers"], int) and summary["scanned_farmers"] >= 0
     assert "timestamp" in summary
 
 def test_proactive_weather_deduplication():

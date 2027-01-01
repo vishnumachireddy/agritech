@@ -101,7 +101,7 @@ class CreateBookingRequest(BaseModel):
     field_location: str
     additional_notes: Optional[str] = ""
     provider_id: str
-    farmer_id: Optional[str] = "farmer-demo-1"
+    farmer_id: Optional[str] = None
     farmer_name: Optional[str] = "Farmer"
     farmer_email: Optional[str] = ""
     client_request_id: Optional[str] = None
@@ -179,31 +179,7 @@ async def get_spray_providers(service_type: Optional[str] = None, region: Option
     return providers
 
 # In-memory runtime cache for fallback support when DB connection times out
-IN_MEMORY_BOOKINGS = [
-    {
-        "id": "booking-sp-801",
-        "booking_id": "booking-sp-801",
-        "farmer_id": "farmer-demo-1",
-        "farmer_name": "Ramesh Kumar",
-        "farmer_phone": "+91 98765 43210",
-        "spray_type": "Drone Spray",
-        "crop": "Organic Sona Masoori Rice",
-        "field_area": 3.5,
-        "area_unit": "Acres",
-        "booking_date": "2026-10-02",
-        "preferred_time": "Morning (07:00 AM - 10:00 AM)",
-        "field_location": "Kurnool, Andhra Pradesh",
-        "additional_notes": "Low-altitude uniform spray requested",
-        "provider_id": "provider-sp-101",
-        "provider_name": "AgriFly Precision Drones",
-        "provider_phone": "+91 98765 43210",
-        "provider_rate": 550.0,
-        "estimated_cost": 1925.0,
-        "status": "PENDING",
-        "created_at": datetime.utcnow().isoformat(),
-        "updated_at": datetime.utcnow().isoformat()
-    }
-]
+IN_MEMORY_BOOKINGS: List[dict] = []
 
 @spray_router.post("/api/drone-bookings")
 async def create_spray_booking(req: CreateBookingRequest, authorization: Optional[str] = Header(None)):

@@ -162,24 +162,33 @@ const RegionalInsights = () => {
         const { data: farmers } = await supabase.rpc("get_public_farmer_profiles");
         const { data: details } = await supabase.from("farmer_details").select("*");
 
-        if (farmers && Array.isArray(farmers) && details && Array.isArray(details) && details.length > 0) {
-          const regionFarmerIds = (region === "All Regions" || !region)
-            ? farmers.map((f: any) => f.id)
-            : farmers.filter((f: any) => f.region === region).map((f: any) => f.id);
+        const farmerList = Array.isArray(farmers) ? farmers : [];
+        const detailsList = Array.isArray(details) ? details : [];
+        const detailsMap = new Map(detailsList.map((d: any) => [d.user_id, d]));
 
-          const regionDetails = details.filter((d: any) => regionFarmerIds.includes(d.user_id));
+        if (farmerList.length > 0) {
+          const regionFarmers = (region === "All Regions" || !region)
+            ? farmerList
+            : farmerList.filter((f: any) => f.region === region);
 
-          if (regionDetails.length > 0) {
-            const cropCounts: Record<string, number> = {};
-            const cropPrices: Record<string, { total: number; count: number }> = {};
+          const cropCounts: Record<string, number> = {};
+          const cropPrices: Record<string, { total: number; count: number }> = {};
 
-            regionDetails.forEach((d: any) => {
-              cropCounts[d.primary_crop] = (cropCounts[d.primary_crop] || 0) + (d.land_area || 1);
-              if (!cropPrices[d.primary_crop]) cropPrices[d.primary_crop] = { total: 0, count: 0 };
-              cropPrices[d.primary_crop].total += (d.expected_price || 50);
-              cropPrices[d.primary_crop].count += 1;
-            });
+          regionFarmers.forEach((f: any) => {
+            const d = detailsMap.get(f.id) as any;
+            const cropName = String(f.primary_crop || d?.primary_crop || "").trim();
+            if (!cropName) return;
+            const area = Number(f.land_area ?? f.total_land_area ?? d?.land_area ?? 1) || 1;
+            const price = Number(f.expected_price ?? d?.expected_price ?? 0);
+            cropCounts[cropName] = (cropCounts[cropName] || 0) + area;
+            if (price > 0) {
+              if (!cropPrices[cropName]) cropPrices[cropName] = { total: 0, count: 0 };
+              cropPrices[cropName].total += price;
+              cropPrices[cropName].count += 1;
+            }
+          });
 
+          if (Object.keys(cropCounts).length > 0) {
             const totalArea = Object.values(cropCounts).reduce((a, b) => a + b, 0) || 1;
             const sowing = Object.entries(cropCounts).map(([name, area], i) => ({
               name,
@@ -196,8 +205,8 @@ const RegionalInsights = () => {
             setSowingData(sowing);
             setProfitData(profit);
             setDataSource("live");
-            if (sowing.length > 0) setTopCrop(sowing.sort((a, b) => b.value - a.value)[0].name);
-            if (profit.length > 0) setBestProfit(profit.sort((a, b) => b.value - a.value)[0].name);
+            if (sowing.length > 0) setTopCrop([...sowing].sort((a, b) => b.value - a.value)[0].name);
+            if (profit.length > 0) setBestProfit([...profit].sort((a, b) => b.value - a.value)[0].name);
             setLoading(false);
             return;
           }

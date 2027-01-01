@@ -1,19 +1,48 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ShoppingCart, TrendingUp, Users, Package, MapPin, AlertTriangle } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  AlertTriangle,
+  ChevronRight,
+  MapPin,
+  Package,
+  Search,
+  ShoppingCart,
+  TrendingUp,
+  Users,
+  Wheat,
+} from "lucide-react";
 import { API_BASE } from "@/config";
 import { apiFetch } from "@/lib/monitoring";
+import {
+  formatFarmerLocation,
+  getFarmerInitials,
+  mergeFarmerProfiles,
+  type FarmerCropListing,
+  type FarmerProfileRecord,
+} from "@/lib/farmers";
+import { FarmerProfileDialog } from "@/components/consumer/FarmerProfileDialog";
+import OrderModal from "@/components/marketplace/OrderModal";
+import type { MarketCrop } from "@/components/marketplace/CropCard";
 import { contextService } from "@/services/voice/ContextService";
 
 const ConsumerDashboard = () => {
   const { user } = useAuth();
   const [stats, setStats] = useState({ products: 0, avgPrice: 0, farmers: 0, myOrders: 0 });
+  const [farmers, setFarmers] = useState<FarmerProfileRecord[]>([]);
+  const [search, setSearch] = useState("");
+  const [selectedFarmer, setSelectedFarmer] = useState<FarmerProfileRecord | null>(null);
+  const [orderItem, setOrderItem] = useState<MarketCrop | null>(null);
+  const [loadingFarmers, setLoadingFarmers] = useState(true);
   const [profile, setProfile] = useState<{ full_name: string; region: string } | null>(null);
   const [loadError, setLoadError] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     if (!user) return;
 
     try {
@@ -21,41 +50,46 @@ const ConsumerDashboard = () => {
         setProfile({ full_name: user.full_name || "Buyer", region: user.region || "All regions" });
       }
 
-      let cropCount = 0;
-      let avgPrice = 0;
-      let farmerCount = 0;
-      let myOrderCount = 0;
-      let loadedCrops: any[] = [];
-
-      const [cropsRes, ordersRes] = await Promise.allSettled([
+      const [profilesRes, detailsRes, cropsRes, ordersRes] = await Promise.allSettled([
+        apiFetch<any[]>(`${API_BASE}/rpc/get_public_farmer_profiles`, { timeoutMs: 8000 }),
+        apiFetch<any[]>(`${API_BASE}/farmer_details`, { timeoutMs: 8000 }),
         apiFetch<any[]>(`${API_BASE}/crops`, { timeoutMs: 8000 }),
-        apiFetch<any[]>(`${API_BASE}/orders?consumer_id=${encodeURIComponent(user.id)}`, { requireAuth: true, timeoutMs: 8000 }),
+        apiFetch<any[]>(`${API_BASE}/orders?consumer_id=${encodeURIComponent(user.id)}`, {
+          requireAuth: true,
+          timeoutMs: 8000,
+        }),
       ]);
 
-      if (cropsRes.status === "fulfilled" && Array.isArray(cropsRes.value)) {
-        const cropsList = cropsRes.value;
-        loadedCrops = cropsList;
-        cropCount = cropsList.length;
-        const prices = cropsList
-          .map((c: any) => Number(c.price ?? c.price_per_kg))
-          .filter((p: number) => Number.isFinite(p) && p > 0);
-        if (prices.length > 0) {
-          avgPrice = prices.reduce((s: number, p: number) => s + p, 0) / prices.length;
-        }
-        farmerCount = new Set(cropsList.map((c: any) => c.farmer_id).filter(Boolean)).size;
-      }
+      const loadedProfiles = profilesRes.status === "fulfilled" && Array.isArray(profilesRes.value) ? profilesRes.value : [];
+      const loadedDetails = detailsRes.status === "fulfilled" && Array.isArray(detailsRes.value) ? detailsRes.value : [];
+      const loadedCrops = cropsRes.status === "fulfilled" && Array.isArray(cropsRes.value) ? cropsRes.value : [];
 
+      const mergedFarmers = mergeFarmerProfiles(loadedProfiles, loadedDetails, loadedCrops);
+      setFarmers(mergedFarmers);
+
+      const prices = loadedCrops
+        .map((c: any) => Number(c.price ?? c.price_per_kg))
+        .filter((p: number) => Number.isFinite(p) && p > 0);
+      const avgPrice = prices.length > 0 ? prices.reduce((s: number, p: number) => s + p, 0) / prices.length : 0;
+
+      let myOrderCount = 0;
       if (ordersRes.status === "fulfilled" && Array.isArray(ordersRes.value)) {
         const mine = ordersRes.value.filter((o: any) => o.consumer_id === user.id || o.customer_id === user.id);
-        myOrderCount = mine.filter((o: any) => o.status !== "delivered" && o.status !== "rejected" && o.status !== "cancelled").length;
+        myOrderCount = mine.filter(
+          (o: any) => o.status !== "delivered" && o.status !== "rejected" && o.status !== "cancelled"
+        ).length;
       }
 
-      setLoadError(cropsRes.status === "rejected" || ordersRes.status === "rejected");
+      setLoadError(
+        profilesRes.status === "rejected" ||
+          cropsRes.status === "rejected" ||
+          ordersRes.status === "rejected"
+      );
 
       const nextStats = {
-        products: cropCount,
+        products: loadedCrops.length,
         avgPrice: Math.round(avgPrice * 100) / 100,
-        farmers: farmerCount,
+        farmers: mergedFarmers.length,
         myOrders: myOrderCount,
       };
       setStats(nextStats);
@@ -63,28 +97,76 @@ const ConsumerDashboard = () => {
         ...nextStats,
         allRecords: loadedCrops,
         visibleRecords: loadedCrops,
-        availableActions: ["browse_marketplace", "check_orders", "list_crop_prices"],
+        farmers: mergedFarmers.map((f) => ({
+          id: f.id,
+          full_name: f.full_name,
+          region: f.region,
+          crops: f.crop_names,
+          listings: f.listings.length,
+        })),
+        availableActions: ["browse_marketplace", "view_farmer_profile", "check_orders", "list_crop_prices"],
       });
     } catch {
       setLoadError(true);
+    } finally {
+      setLoadingFarmers(false);
     }
-  };
+  }, [user]);
 
   useEffect(() => {
     fetchData();
 
     const channel = supabase
-      .channel("consumer-dashboard-orders")
+      .channel("consumer-dashboard-live")
       .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: `consumer_id=eq.${user?.id}` }, () => fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, () => fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "farmer_details" }, () => fetchData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "crops" }, () => fetchData())
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
-  }, [user]);
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user, fetchData]);
+
+  const filteredFarmers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return farmers;
+    return farmers.filter(
+      (f) =>
+        f.full_name.toLowerCase().includes(q) ||
+        (f.region || "").toLowerCase().includes(q) ||
+        (f.district || "").toLowerCase().includes(q) ||
+        (f.state || "").toLowerCase().includes(q) ||
+        f.crop_names.some((c) => c.toLowerCase().includes(q))
+    );
+  }, [farmers, search]);
+
+  const handleOrderListing = (listing: FarmerCropListing, farmer: FarmerProfileRecord) => {
+    const price = Number(listing.price ?? listing.expected_price ?? 0);
+    const qty = Number(listing.available_quantity ?? listing.quantity ?? 0);
+    const marketCrop: MarketCrop & { id?: string } = {
+      id: listing.id,
+      farmer_id: farmer.id,
+      farmer_name: farmer.full_name,
+      region: listing.location || listing.region || farmer.region,
+      crop_name: listing.name || listing.crop_name || listing.crop_type || "Produce",
+      total_yield: qty,
+      expected_price: price,
+      farming_type: farmer.farming_type || "Not specified",
+      latitude: farmer.latitude,
+      longitude: farmer.longitude,
+      demand_level: "stable",
+      distance_km: null,
+    };
+    setSelectedFarmer(null);
+    setOrderItem(marketCrop);
+  };
 
   const cards = [
     { label: "Available products", value: stats.products, icon: ShoppingCart },
     { label: "Average price", value: `₹${stats.avgPrice}/kg`, icon: TrendingUp },
-    { label: "Active farmers", value: stats.farmers, icon: Users },
+    { label: "Registered farmers", value: stats.farmers, icon: Users },
     { label: "Active orders", value: stats.myOrders, icon: Package },
   ];
 
@@ -96,7 +178,7 @@ const ConsumerDashboard = () => {
           Buyer dashboard
         </h1>
         <p className="text-sm text-muted-foreground mt-1.5 max-w-xl leading-relaxed">
-          Source produce directly from verified farmers, compare live listing prices, and track active deliveries.
+          Source produce directly from registered farmers, compare live listing prices, and track active deliveries.
         </p>
         {profile?.region && (
           <p className="text-xs text-muted-foreground mt-3 inline-flex items-center gap-1.5">
@@ -126,6 +208,133 @@ const ConsumerDashboard = () => {
           </Card>
         ))}
       </div>
+
+      <Card className="border-border shadow-none">
+        <CardHeader className="p-4 sm:p-5 pb-3 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base font-display font-medium text-foreground">
+                Registered farmers
+              </CardTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Select any farmer to view their complete farm profile and active crop listings.
+              </p>
+            </div>
+            <Button variant="outline" size="sm" asChild className="h-8 text-xs self-start sm:self-auto">
+              <Link to="/consumer/farmers">Full directory</Link>
+            </Button>
+          </div>
+          <div className="relative max-w-md">
+            <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.5} />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by farmer name, crop, or region..."
+              aria-label="Search registered farmers"
+              className="pl-9 h-9 text-xs sm:text-sm"
+            />
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-0">
+          {loadingFarmers ? (
+            <div className="px-5 py-8 text-xs text-muted-foreground border-t border-border">
+              Loading registered farmers...
+            </div>
+          ) : filteredFarmers.length === 0 ? (
+            <div className="px-5 py-8 text-xs text-muted-foreground border-t border-border">
+              {farmers.length === 0
+                ? "No farmers have registered yet."
+                : "No registered farmers match your search."}
+            </div>
+          ) : (
+            <ul className="divide-y divide-border border-t border-border" role="list">
+              {filteredFarmers.map((farmer) => {
+                const location = formatFarmerLocation(farmer);
+                const visibleCrops = farmer.crop_names.slice(0, 3);
+                const extraCount = farmer.crop_names.length - visibleCrops.length;
+
+                return (
+                  <li key={farmer.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedFarmer(farmer)}
+                      className="w-full text-left px-4 sm:px-5 py-3.5 hover:bg-muted/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-muted border border-border flex items-center justify-center text-xs font-medium text-foreground shrink-0">
+                          {getFarmerInitials(farmer.full_name)}
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="text-sm font-medium text-foreground truncate">
+                              {farmer.full_name}
+                            </span>
+                            {farmer.farming_type && (
+                              <span className="text-[11px] text-muted-foreground">
+                                {farmer.farming_type}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground inline-flex items-center gap-1 truncate max-w-full">
+                            <MapPin className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+                            <span className="truncate">{location}</span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-4 pl-12 sm:pl-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {visibleCrops.length > 0 ? (
+                            <>
+                              {visibleCrops.map((crop) => (
+                                <Badge key={crop} variant="secondary" className="text-[11px] font-normal gap-1">
+                                  <Wheat className="w-3 h-3 text-muted-foreground" strokeWidth={1.5} />
+                                  {crop}
+                                </Badge>
+                              ))}
+                              {extraCount > 0 && (
+                                <span className="text-[11px] text-muted-foreground tabular-nums">
+                                  +{extraCount} more
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">No crops specified</span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 text-xs text-muted-foreground tabular-nums">
+                          {farmer.expected_price !== null && (
+                            <span className="font-medium text-foreground">
+                              ₹{farmer.expected_price.toLocaleString("en-IN")}/kg
+                            </span>
+                          )}
+                          <span className="hidden md:inline">View profile</span>
+                          <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
+                        </div>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <FarmerProfileDialog
+        farmer={selectedFarmer}
+        onClose={() => setSelectedFarmer(null)}
+        onOrderListing={handleOrderListing}
+      />
+
+      <OrderModal
+        item={orderItem}
+        mode="buy"
+        userId={user?.id}
+        onClose={() => setOrderItem(null)}
+      />
     </div>
   );
 };

@@ -176,20 +176,20 @@ const DemandSupply = () => {
 
       const detailsMap = new Map(detailList.map((d: any) => [d.user_id, d]));
 
-      // Build region demand data
+      // Build region demand data strictly from registered farmer profiles & optional farmer_details
       const regionMap: Record<string, { count: number; totalYield: number; totalOrders: number }> = {};
       farmerList.forEach((f: any) => {
-        const r = f.region || "Andhra Pradesh";
+        const d = detailsMap.get(f.id) as any;
+        const r = f.region || d?.region || "Unspecified";
         if (!regionMap[r]) regionMap[r] = { count: 0, totalYield: 0, totalOrders: 0 };
         regionMap[r].count += 1;
-        const d = detailsMap.get(f.id) as any;
-        if (d) regionMap[r].totalYield += d.total_yield || 0;
+        regionMap[r].totalYield += Number(f.total_yield ?? d?.total_yield ?? 0);
       });
 
       orderList.forEach((o: any) => {
         const farmer = farmerList.find((f: any) => f.id === o.farmer_id);
-        const r = farmer?.region || "Andhra Pradesh";
-        if (!regionMap[r]) regionMap[r] = { count: 1, totalYield: 1000, totalOrders: 0 };
+        const r = farmer?.region || o.region || "Unspecified";
+        if (!regionMap[r]) regionMap[r] = { count: 0, totalYield: 0, totalOrders: 0 };
         regionMap[r].totalOrders += 1;
       });
 
@@ -205,17 +205,16 @@ const DemandSupply = () => {
       });
       setRegions(regionList);
 
-      // Build buyers strictly from live farmer profiles & details (never invent mock buyers)
+      // Build listing entries from ALL live registered farmer profiles (merging optional farmer_details)
       const buyerList: FarmerBuyer[] = farmerList
-        .filter((f: any) => detailsMap.has(f.id))
         .map((f: any) => {
           const d = detailsMap.get(f.id) as any;
           return {
-            name: f.full_name || "Agri Purchaser",
-            region: f.region || "India",
-            crop: d.primary_crop || "Produce",
-            price: d.expected_price || 0,
-            yield: d.total_yield || 0,
+            name: f.full_name || "Registered farmer",
+            region: f.region || d?.region || "Unspecified",
+            crop: f.primary_crop || d?.primary_crop || "Not specified",
+            price: Number(f.expected_price ?? d?.expected_price ?? 0),
+            yield: Number(f.total_yield ?? d?.total_yield ?? 0),
           };
         })
         .sort((a: FarmerBuyer, b: FarmerBuyer) => b.yield - a.yield);

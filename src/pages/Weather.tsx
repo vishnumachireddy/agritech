@@ -87,7 +87,7 @@ const Weather = () => {
     { title: string; severity: string; email: string; time: string; advisory: string }[]
   >([]);
 
-  const registeredEmail = user?.email || localStorage.getItem("user_email") || "farmer@agri.com";
+  const registeredEmail = user?.email || localStorage.getItem("user_email") || "";
 
   const isStaleData = (() => {
     const refTs = weather?.fetched_at || weather?.location?.updated_at;
@@ -120,6 +120,7 @@ const Weather = () => {
     isAuto?: boolean;
   }) => {
     if (sendingAlert) return;
+    if (!registeredEmail) return;
     setSendingAlert(true);
 
     try {
@@ -132,8 +133,8 @@ const Weather = () => {
 
       const payload = {
         email: registeredEmail,
-        user_id: user?.id || "farmer-demo-1",
-        farmer_name: user?.full_name || "Verified Farmer",
+        user_id: user?.id || "",
+        farmer_name: user?.full_name || "Farmer",
         location_name: locStr,
         alert_title: alertOpts.title,
         alert_type: alertOpts.type,

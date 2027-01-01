@@ -292,168 +292,11 @@ async def websocket_db_events(websocket: WebSocket):
 
 # --- Auth Routes ---
 
-IN_MEMORY_USERS = [
-    {
-        "id": "farmer-demo-1",
-        "email": "farmer@agri.com",
-        "password": get_password_hash("farmer123"),
-        "full_name": "Ramesh Kumar",
-        "role": "farmer",
-        "region": "Andhra Pradesh",
-        "phone": "+91 9876543210",
-        "created_at": "2026-01-01T00:00:00"
-    },
-    {
-        "id": "farmer-demo-2",
-        "email": "suresh@agri.com",
-        "password": get_password_hash("farmer123"),
-        "full_name": "Suresh Patel",
-        "role": "farmer",
-        "region": "Maharashtra",
-        "phone": "+91 9812345678",
-        "created_at": "2026-01-01T00:00:00"
-    },
-    {
-        "id": "farmer-demo-3",
-        "email": "balwinder@agri.com",
-        "password": get_password_hash("farmer123"),
-        "full_name": "Balwinder Singh",
-        "role": "farmer",
-        "region": "Punjab",
-        "phone": "+91 9823456789",
-        "created_at": "2026-01-01T00:00:00"
-    },
-    {
-        "id": "farmer-demo-4",
-        "email": "venkat@agri.com",
-        "password": get_password_hash("farmer123"),
-        "full_name": "Venkat Reddy",
-        "role": "farmer",
-        "region": "Telangana",
-        "phone": "+91 9834567890",
-        "created_at": "2026-01-01T00:00:00"
-    },
-    {
-        "id": "farmer-demo-5",
-        "email": "mallesh@agri.com",
-        "password": get_password_hash("farmer123"),
-        "full_name": "Mallesh Yadav",
-        "role": "farmer",
-        "region": "Telangana",
-        "phone": "+91 9845678901",
-        "created_at": "2026-01-01T00:00:00"
-    },
-    {
-        "id": "farmer-demo-6",
-        "email": "basavaraj@agri.com",
-        "password": get_password_hash("farmer123"),
-        "full_name": "Basavaraj Gowda",
-        "role": "farmer",
-        "region": "Karnataka",
-        "phone": "+91 9856789012",
-        "created_at": "2026-01-01T00:00:00"
-    },
-    {
-        "id": "consumer-demo-1",
-        "email": "consumer@agri.com",
-        "password": get_password_hash("consumer123"),
-        "full_name": "Anita Sharma",
-        "role": "consumer",
-        "region": "Telangana",
-        "phone": "+91 9123456789",
-        "created_at": "2026-01-01T00:00:00"
-    }
-]
+IN_MEMORY_USERS: List[dict] = []
 
 IN_MEMORY_TABLES: Dict[str, List[dict]] = defaultdict(list)
 IN_MEMORY_TABLES["profiles"] = IN_MEMORY_USERS
-
-IN_MEMORY_TABLES["farmer_details"] = [
-    {
-        "id": "fd-1",
-        "user_id": "farmer-demo-1",
-        "primary_crop": "Rice",
-        "secondary_crop": "Cotton",
-        "land_area": 5.5,
-        "total_yield": 4500,
-        "monthly_production": 400,
-        "expected_price": 65,
-        "water_availability": "High",
-        "farming_type": "Organic",
-        "harvest_cycle": "Seasonal",
-        "region": "Andhra Pradesh"
-    },
-    {
-        "id": "fd-2",
-        "user_id": "farmer-demo-2",
-        "primary_crop": "Cotton",
-        "secondary_crop": "Soybean",
-        "land_area": 7.0,
-        "total_yield": 6200,
-        "monthly_production": 550,
-        "expected_price": 85,
-        "water_availability": "Medium",
-        "farming_type": "Traditional",
-        "harvest_cycle": "Seasonal",
-        "region": "Maharashtra"
-    },
-    {
-        "id": "fd-3",
-        "user_id": "farmer-demo-3",
-        "primary_crop": "Wheat",
-        "secondary_crop": "Rice",
-        "land_area": 12.0,
-        "total_yield": 12000,
-        "monthly_production": 1000,
-        "expected_price": 75,
-        "water_availability": "High",
-        "farming_type": "Commercial",
-        "harvest_cycle": "Seasonal",
-        "region": "Punjab"
-    },
-    {
-        "id": "fd-4",
-        "user_id": "farmer-demo-4",
-        "primary_crop": "Cotton",
-        "secondary_crop": "Maize",
-        "land_area": 4.8,
-        "total_yield": 3800,
-        "monthly_production": 350,
-        "expected_price": 60,
-        "water_availability": "Medium",
-        "farming_type": "Organic",
-        "harvest_cycle": "Seasonal",
-        "region": "Telangana"
-    },
-    {
-        "id": "fd-5",
-        "user_id": "farmer-demo-5",
-        "primary_crop": "Rice",
-        "secondary_crop": "Maize",
-        "land_area": 6.2,
-        "total_yield": 5100,
-        "monthly_production": 450,
-        "expected_price": 58,
-        "water_availability": "High",
-        "farming_type": "Traditional",
-        "harvest_cycle": "Seasonal",
-        "region": "Telangana"
-    },
-    {
-        "id": "fd-6",
-        "user_id": "farmer-demo-6",
-        "primary_crop": "Sugarcane",
-        "secondary_crop": "Maize",
-        "land_area": 8.5,
-        "total_yield": 15000,
-        "monthly_production": 1200,
-        "expected_price": 90,
-        "water_availability": "High",
-        "farming_type": "Organic",
-        "harvest_cycle": "Annual",
-        "region": "Karnataka"
-    }
-]
+IN_MEMORY_TABLES["farmer_details"] = []
 
 IN_MEMORY_TABLES["government_schemes"] = [
     {
@@ -528,159 +371,11 @@ IN_MEMORY_TABLES["government_schemes"] = [
     }
 ]
 
-IN_MEMORY_TABLES["orders"] = [
-    {
-        "id": "order-501",
-        "consumer_id": "consumer-demo-1",
-        "customer_id": "consumer-demo-1",
-        "farmer_id": "farmer-demo-1",
-        "crop_id": "crop-101",
-        "crop_name": "Organic Sona Masoori Rice",
-        "quantity": 50,
-        "price_per_kg": 55,
-        "total_price": 2750,
-        "status": "pending",
-        "consumer_name": "Anita Sharma",
-        "created_at": datetime.utcnow().isoformat()
-    },
-    {
-        "id": "order-502",
-        "consumer_id": "consumer-demo-1",
-        "customer_id": "consumer-demo-1",
-        "farmer_id": "farmer-demo-1",
-        "crop_id": "crop-102",
-        "crop_name": "Raw Organic Cotton Bales",
-        "quantity": 100,
-        "price_per_kg": 120,
-        "total_price": 12000,
-        "status": "delivered",
-        "consumer_name": "Anita Sharma",
-        "created_at": datetime.utcnow().isoformat()
-    },
-    {
-        "id": "ord-801",
-        "consumer_id": "consumer-demo-1",
-        "customer_id": "consumer-demo-1",
-        "farmer_id": "farmer-demo-1",
-        "crop_id": "crop-101",
-        "crop_name": "Organic Sona Masoori Rice",
-        "quantity": 50,
-        "price_per_kg": 55,
-        "total_price": 2750,
-        "status": "pending",
-        "consumer_name": "Anita Sharma",
-        "created_at": datetime.utcnow().isoformat()
-    },
-    {
-        "id": "c3fd72de-2a8c-4a53-8b9a-d6326843435c",
-        "consumer_id": "consumer-demo-1",
-        "customer_id": "consumer-demo-1",
-        "farmer_id": "farmer-demo-1",
-        "crop_id": "crop-101",
-        "crop_name": "Organic Sona Masoori Rice",
-        "quantity": 10,
-        "price_per_kg": 55,
-        "total_price": 550,
-        "status": "pending",
-        "consumer_name": "Anita Sharma",
-        "created_at": datetime.utcnow().isoformat()
-    }
-]
-
-IN_MEMORY_TABLES["bulk_orders"] = [
-    {
-        "id": "bulk-901",
-        "customer_id": "consumer-demo-1",
-        "consumer_id": "consumer-demo-1",
-        "farmer_id": "farmer-demo-1",
-        "farmer_name": "Ramesh Kumar",
-        "crop_name": "Organic Sona Masoori Rice",
-        "quantity_required": 1000,
-        "fulfilled_quantity": 250,
-        "total_committed": 250,
-        "remaining_quantity": 750,
-        "progress_pct": 25.0,
-        "unit": "kg",
-        "region": "Andhra Pradesh",
-        "expected_delivery_start": "2026-03-01",
-        "expected_delivery_end": "2026-03-15",
-        "status": "open",
-        "order_type": "bulk",
-        "is_bulk": True,
-        "created_at": datetime.utcnow().isoformat()
-    }
-]
-
-IN_MEMORY_TABLES["farmer_commitments"] = [
-    {
-        "id": "commit-init-1",
-        "demand_id": "bulk-901",
-        "bulk_order_id": "bulk-901",
-        "farmer_id": "farmer-demo-1",
-        "farmer_name": "Ramesh Kumar",
-        "committed_quantity": 250,
-        "status": "committed",
-        "created_at": datetime.utcnow().isoformat()
-    }
-]
-
-IN_MEMORY_TABLES["notifications"] = [
-    {
-        "id": "notif-init-1",
-        "user_id": "farmer-demo-1",
-        "title": "Weather Shield Active",
-        "message": "Automated sudden weather change detection and registered email alerts are enabled.",
-        "type": "weather_alert",
-        "severity": "info",
-        "read": False,
-        "created_at": datetime.utcnow().isoformat()
-    }
-]
-
-IN_MEMORY_TABLES["crops"] = [
-    {
-        "id": "crop-101",
-        "farmer_id": "farmer-demo-1",
-        "farmer_name": "Ramesh Kumar",
-        "name": "Organic Sona Masoori Rice",
-        "crop_type": "Rice",
-        "description": "Premium organic unpolished Sona Masoori rice harvested fresh.",
-        "price": 55,
-        "quantity": 1200,
-        "unit": "kg",
-        "location": "Andhra Pradesh",
-        "grade": "A+",
-        "created_at": datetime.utcnow().isoformat()
-    },
-    {
-        "id": "crop-102",
-        "farmer_id": "farmer-demo-2",
-        "farmer_name": "Suresh Patel",
-        "name": "Raw Organic Cotton Bales",
-        "crop_type": "Cotton",
-        "description": "High fiber long staple organic cotton.",
-        "price": 120,
-        "quantity": 800,
-        "unit": "kg",
-        "location": "Maharashtra",
-        "grade": "Super",
-        "created_at": datetime.utcnow().isoformat()
-    },
-    {
-        "id": "crop-103",
-        "farmer_id": "farmer-demo-3",
-        "farmer_name": "Balwinder Singh",
-        "name": "Golden Sharbati Wheat",
-        "crop_type": "Wheat",
-        "description": "Nutrient-rich golden grain Sharbati wheat.",
-        "price": 42,
-        "quantity": 2500,
-        "unit": "kg",
-        "location": "Punjab",
-        "grade": "A",
-        "created_at": datetime.utcnow().isoformat()
-    }
-]
+IN_MEMORY_TABLES["orders"] = []
+IN_MEMORY_TABLES["bulk_orders"] = []
+IN_MEMORY_TABLES["farmer_commitments"] = []
+IN_MEMORY_TABLES["notifications"] = []
+IN_MEMORY_TABLES["crops"] = []
 
 class RegisterRequest(BaseModel):
     email: str
@@ -870,18 +565,19 @@ async def get_interested_buyers_for_crop(crop_name: str, region: Optional[str] =
     except Exception as e:
         logger.warning(f"Error querying interested buyers for {crop_name}: {e}")
 
-    # Fallback to in-memory demo consumers or default alert email if list is empty
-    if not interested:
+    # Only fall back to in-memory consumer profiles when MongoDB is offline
+    if not interested and not _db_mod.is_mongo_online:
         for u in IN_MEMORY_USERS:
-            if u.get("role") == "consumer":
+            if u.get("role") == "consumer" and is_active_record(u):
                 em = (u.get("email") or "").strip().lower()
                 if em and "@" in em and em not in seen_emails:
                     seen_emails.add(em)
                     interested.append({"email": em, "full_name": u.get("full_name", "Consumer")})
 
     if not interested:
-        alert_email = os.getenv("DEFAULT_ALERT_EMAIL", "")
-        interested.append({"email": alert_email, "full_name": "AgroSmart Procurement Partner"})
+        alert_email = os.getenv("DEFAULT_ALERT_EMAIL", "").strip()
+        if alert_email and "@" in alert_email:
+            interested.append({"email": alert_email, "full_name": "AgroSmart Procurement Partner"})
 
     return interested
 
@@ -1137,8 +833,46 @@ async def register(req: RegisterRequest, request: Request):
     user_dict.pop("_id", None)
     IN_MEMORY_USERS.append(user_dict)
 
+    # Keep farmer_details synchronized with newly registered farmers so all directory/market views see real details
+    if req.role == "farmer":
+        farmer_detail_doc = {
+            "id": f"fd-{user_id}",
+            "user_id": user_id,
+            "primary_crop": req.primary_crop or "",
+            "secondary_crop": req.secondary_crop or "",
+            "land_area": req.land_area or 0.0,
+            "total_yield": req.total_yield or 0.0,
+            "monthly_production": req.monthly_production or 0.0,
+            "expected_price": req.expected_price or 0.0,
+            "water_availability": req.water_availability or "Medium",
+            "farming_type": req.farming_type or "Mixed",
+            "harvest_cycle": req.harvest_cycle or "Seasonal",
+            "region": req.region or "",
+            "latitude": req.latitude,
+            "longitude": req.longitude,
+            "is_deleted": False,
+            "is_archived": False,
+            "created_at": new_user["created_at"],
+            "updated_at": new_user["created_at"],
+        }
+        if _db_mod.is_mongo_online:
+            try:
+                await db.get_collection("farmer_details").update_one(
+                    {"user_id": user_id},
+                    {"$set": farmer_detail_doc},
+                    upsert=True,
+                )
+            except Exception as e:
+                logger.warning("MongoDB farmer_details sync warning for %s: %s", user_id, e)
+        IN_MEMORY_TABLES["farmer_details"] = [
+            d for d in IN_MEMORY_TABLES["farmer_details"] if d.get("user_id") != user_id
+        ]
+        IN_MEMORY_TABLES["farmer_details"].append(dict(farmer_detail_doc))
+
     try:
         await manager.broadcast("profiles", "INSERT", {"id": user_id})
+        if req.role == "farmer":
+            await manager.broadcast("farmer_details", "INSERT", {"user_id": user_id})
     except Exception:
         pass
 
@@ -1151,8 +885,7 @@ def _demo_accounts_enabled() -> bool:
     env_flag = os.getenv("ENABLE_DEMO_ACCOUNTS")
     if env_flag is not None:
         return env_flag.strip().lower() in ("true", "1", "yes")
-    is_prod = os.getenv("ENVIRONMENT", "development").lower() == "production" or os.getenv("RENDER", "").lower() == "true"
-    return not is_prod
+    return False
 
 @router.post("/api/auth/login")
 async def login(req: LoginRequest, request: Request):
@@ -1224,6 +957,41 @@ async def update_profile(req: ProfileUpdateRequest, authorization: Optional[str]
         for u in IN_MEMORY_USERS:
             if u["id"] == target_id:
                 u.update(update_data)
+
+        # Keep farmer_details aligned when a farmer updates farming metadata on their profile
+        if payload.get("role") == "farmer":
+            detail_keys = (
+                "primary_crop", "secondary_crop", "land_area", "total_yield",
+                "monthly_production", "expected_price", "water_availability",
+                "farming_type", "harvest_cycle", "region",
+            )
+            detail_updates = {k: update_data[k] for k in detail_keys if k in update_data}
+            if "primary_crops" in update_data and "primary_crop" not in detail_updates:
+                detail_updates["primary_crop"] = update_data["primary_crops"]
+            if "total_land_area" in update_data and "land_area" not in detail_updates:
+                detail_updates["land_area"] = update_data["total_land_area"]
+            if detail_updates:
+                detail_updates["updated_at"] = datetime.utcnow().isoformat()
+                if _db_mod.is_mongo_online:
+                    try:
+                        await db.get_collection("farmer_details").update_one(
+                            {"user_id": target_id},
+                            {"$set": detail_updates, "$setOnInsert": {"id": f"fd-{target_id}", "user_id": target_id, "is_deleted": False, "is_archived": False}},
+                            upsert=True,
+                        )
+                    except Exception as e:
+                        logger.warning("MongoDB farmer_details update warning for %s: %s", target_id, e)
+                existing_fd = next((d for d in IN_MEMORY_TABLES["farmer_details"] if d.get("user_id") == target_id), None)
+                if existing_fd:
+                    existing_fd.update(detail_updates)
+                else:
+                    IN_MEMORY_TABLES["farmer_details"].append({
+                        "id": f"fd-{target_id}",
+                        "user_id": target_id,
+                        "is_deleted": False,
+                        "is_archived": False,
+                        **detail_updates,
+                    })
 
     return await get_me(authorization=authorization)
 
@@ -1399,26 +1167,23 @@ async def reset_password_endpoint(req: ResetPasswordRequest, request: Request):
 
 @router.api_route("/api/rpc/{func_name}", methods=["GET", "POST"])
 async def call_rpc(func_name: str, request: Request):
-    try:
-        if func_name == "get_public_farmer_profiles":
-            cursor = profiles_collection.find(not_deleted_mongo_filter({"role": "farmer"}), _PUBLIC_FARMER_FIELDS)
-            farmers = await cursor.to_list(length=1000)
-            if farmers:
-                return farmers
-        if func_name in ("count_farmers", "count_farmers_rpc"):
-            count = await profiles_collection.count_documents(not_deleted_mongo_filter({"role": "farmer"}))
-            return count
-        if func_name == "count_consumers":
-            count = await profiles_collection.count_documents(not_deleted_mongo_filter({"role": "consumer"}))
-            return count
-        if func_name == "get_avg_market_price":
-            cursor = db.get_collection("crops").find(not_deleted_mongo_filter({}), {"price": 1, "_id": 0})
-            rows = await cursor.to_list(length=1000)
-            prices = [float(r["price"]) for r in rows if isinstance(r.get("price"), (int, float)) and r["price"] > 0]
-            if prices:
-                return round(sum(prices) / len(prices), 2)
-    except Exception as e:
-        logger.warning("MongoDB RPC fallback for %s: %s", func_name, e)
+    if _db_mod.is_mongo_online:
+        try:
+            if func_name == "get_public_farmer_profiles":
+                cursor = profiles_collection.find(not_deleted_mongo_filter({"role": "farmer"}), _PUBLIC_FARMER_FIELDS)
+                return await cursor.to_list(length=1000)
+            if func_name in ("count_farmers", "count_farmers_rpc"):
+                return await profiles_collection.count_documents(not_deleted_mongo_filter({"role": "farmer"}))
+            if func_name == "count_consumers":
+                return await profiles_collection.count_documents(not_deleted_mongo_filter({"role": "consumer"}))
+            if func_name == "get_avg_market_price":
+                cursor = db.get_collection("crops").find(not_deleted_mongo_filter({}), {"price": 1, "_id": 0})
+                rows = await cursor.to_list(length=1000)
+                prices = [float(r["price"]) for r in rows if isinstance(r.get("price"), (int, float)) and r["price"] > 0]
+                return round(sum(prices) / len(prices), 2) if prices else 0.0
+        except Exception as e:
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB RPC fallback for %s: %s", func_name, e)
 
     if func_name == "get_public_farmer_profiles":
         return [{k: v for k, v in u.items() if k in _PUBLIC_FARMER_FIELDS and k != "_id"} for u in IN_MEMORY_USERS if u.get("role") == "farmer" and is_active_record(u)]

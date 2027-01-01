@@ -100,9 +100,34 @@ def run_suite() -> int:
         "import sys, os; sys.path.insert(0, os.path.abspath('crop_guidance_ai')); "
         "import uvicorn, main, api_routes; "
         "from auth import get_password_hash; "
-        "api_routes.IN_MEMORY_USERS.append({"
+        "api_routes.IN_MEMORY_USERS.extend(["
+        "{"
         "'id':'admin-e2e-1','email':'admin-e2e@example.com','password':get_password_hash('AdminTest123!'),"
         "'full_name':'E2E Admin','role':'admin','region':'Telangana','phone':'','created_at':'2027-01-01T00:00:00'"
+        "},"
+        "{"
+        "'id':'farmer-e2e-1','email':'farmer@agri.com','password':get_password_hash('farmer123'),"
+        "'full_name':'E2E Farmer One','role':'farmer','region':'Prakasam, Andhra Pradesh','phone':'9000000011',"
+        "'primary_crop':'Chilli','secondary_crop':'Cotton','land_area':6.5,'total_yield':4800,"
+        "'monthly_production':420,'expected_price':115,'water_availability':'High',"
+        "'farming_type':'Organic','harvest_cycle':'Seasonal','created_at':'2027-01-01T00:00:00'"
+        "},"
+        "{"
+        "'id':'farmer-e2e-2','email':'farmer2@agri.com','password':get_password_hash('farmer123'),"
+        "'full_name':'E2E Farmer Two','role':'farmer','region':'Kurnool, Andhra Pradesh','phone':'9000000012',"
+        "'primary_crop':'Groundnut','land_area':4.0,'total_yield':2600,"
+        "'monthly_production':250,'expected_price':82,'water_availability':'Medium',"
+        "'farming_type':'Traditional','harvest_cycle':'Seasonal','created_at':'2027-01-01T00:00:00'"
+        "},"
+        "{"
+        "'id':'consumer-e2e-1','email':'consumer@agri.com','password':get_password_hash('consumer123'),"
+        "'full_name':'E2E Consumer','role':'consumer','region':'Prakasam','phone':'9000000013','created_at':'2027-01-01T00:00:00'"
+        "}"
+        "]); "
+        "api_routes.IN_MEMORY_TABLES['crops'].append({"
+        "'id':'crop-e2e-1','farmer_id':'farmer-e2e-1','farmer_name':'E2E Farmer One',"
+        "'name':'Guntur Red Chilli','crop_type':'Chilli','price':118,'quantity':500,'unit':'kg',"
+        "'location':'Prakasam, Andhra Pradesh','is_deleted':False,'is_archived':False,'created_at':'2027-01-01T00:00:00'"
         "}); "
         f"uvicorn.run(main.app, host='127.0.0.1', port={api_port}, log_level='warning')"
     )
@@ -309,10 +334,41 @@ def run_suite() -> int:
                 [consumer_token, consumer_user],
             )
             page.goto(f"{web_base}/consumer/dashboard", wait_until="networkidle")
-            page.wait_for_timeout(800)
-            consumer_ok = "Buyer dashboard" in page.content()
+            page.wait_for_timeout(900)
+            consumer_ok = (
+                "Buyer dashboard" in page.content()
+                and "E2E Farmer One" in page.content()
+                and "E2E Farmer Two" in page.content()
+                and "Guntur Red Chilli" in page.content()
+            )
             _record(checks, "ui_consumer_dashboard_desktop", consumer_ok)
-            page.screenshot(path=str(SCREENSHOT_DIR / "04_consumer_dashboard_desktop.png"))
+            page.screenshot(path=str(SCREENSHOT_DIR / "04_consumer_dashboard_desktop.png"), full_page=True)
+
+            # Click farmer on Buyer Dashboard to open full farmer profile dialog
+            farmer_btn = page.get_by_role("button", name="E2E Farmer One")
+            if farmer_btn.count() > 0:
+                farmer_btn.first.click()
+                page.wait_for_timeout(500)
+                dlg_text = page.get_by_role("dialog").inner_text() if page.get_by_role("dialog").count() > 0 else ""
+                profile_dlg_ok = (
+                    "E2E Farmer One" in dlg_text
+                    and "6.5 acres" in dlg_text
+                    and "4,800 kg" in dlg_text
+                    and "Guntur Red Chilli" in dlg_text
+                )
+                _record(checks, "ui_consumer_farmer_profile_dialog", profile_dlg_ok)
+                page.screenshot(path=str(SCREENSHOT_DIR / "04b_consumer_farmer_profile_dialog.png"))
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+            else:
+                _record(checks, "ui_consumer_farmer_profile_dialog", False, "farmer button not found")
+
+            # Farmers directory shows all registered farmers even without farmer_details rows
+            page.goto(f"{web_base}/consumer/farmers", wait_until="networkidle")
+            page.wait_for_timeout(700)
+            dir_ok = "E2E Farmer One" in page.content() and "E2E Farmer Two" in page.content()
+            _record(checks, "ui_farmers_directory_dynamic", dir_ok)
+            page.screenshot(path=str(SCREENSHOT_DIR / "04c_farmers_directory_desktop.png"))
 
             # Admin session + Monitoring Dashboard + Synthetic Check button
             page.evaluate(

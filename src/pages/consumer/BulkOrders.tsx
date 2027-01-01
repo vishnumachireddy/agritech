@@ -262,6 +262,10 @@ const BulkOrders = () => {
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user?.id) {
+      toast.error("Please log in to create a bulk order");
+      return;
+    }
     if (!cropName || !quantity || !region) {
       toast.error("Please fill in all required fields");
       return;
@@ -293,8 +297,8 @@ const BulkOrders = () => {
         expected_delivery_start: deliveryStart || null,
         expected_delivery_end: deliveryEnd || null,
         status: "open",
-        customer_id: user?.id || "consumer-demo-1",
-        consumer_id: user?.id || "consumer-demo-1",
+        customer_id: user?.id,
+        consumer_id: user?.id,
         farmer_name: "Open Contract (Pending Fulfillment)"
       };
 
