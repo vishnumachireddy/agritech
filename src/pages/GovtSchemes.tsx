@@ -136,7 +136,7 @@ const GovtSchemes = () => {
                 <h3 className="font-display font-bold text-sm mb-2">{s.title}</h3>
                 <p className="text-xs text-muted-foreground mb-3 flex-1">{s.description}</p>
                 <div className="mb-4">
-                  <p className="text-[10px] font-bold uppercase text-muted-foreground tracking-wider mb-1">Benefits</p>
+                  <p className="text-[11px] font-medium text-muted-foreground mb-1">Benefits</p>
                   <ul className="text-xs text-muted-foreground space-y-0.5">
                     {s.benefits.map((b) => (
                       <li key={b}>• {b}</li>
@@ -144,12 +144,12 @@ const GovtSchemes = () => {
                   </ul>
                 </div>
                 <a
-                  href={s.official_url}
+                  href={/^https?:\/\//i.test(s.official_url || "") ? s.official_url : "#"}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full min-h-[44px] py-2.5 agri-gradient text-primary-foreground rounded-xl font-semibold text-xs flex items-center justify-center gap-2 touch-target"
+                  className="w-full min-h-[44px] py-2.5 bg-primary hover:bg-primary/90 transition-colors text-primary-foreground rounded-lg font-medium text-xs flex items-center justify-center gap-2 touch-target"
                 >
-                  Visit Official Portal <ExternalLink className="w-3.5 h-3.5" />
+                  Visit official portal <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </a>
               </div>
             );

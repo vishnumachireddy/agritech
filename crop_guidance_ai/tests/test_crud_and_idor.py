@@ -31,9 +31,18 @@ def test_profiles_password_field_never_leaked(client: TestClient):
         assert "password" not in p, f"Security Violation: Password exposed in profile {p.get('email')}"
 
 def test_order_status_validation(client: TestClient):
-    # Invalid order status must be rejected
+    # Unauthenticated mutation must be rejected with 401
     invalid_payload = {"status": "INVALID_HACKED_STATUS"}
-    res = client.put("/api/orders?id=test-order-999", json=invalid_payload)
+    res_unauth = client.put("/api/orders?id=test-order-999", json=invalid_payload)
+    assert res_unauth.status_code == 401
+
+    # Authenticated invalid order status must be rejected with 400
+    token = create_access_token({"sub": "farmer-demo-1", "role": "farmer"})
+    res = client.put(
+        "/api/orders?id=test-order-999",
+        json=invalid_payload,
+        headers={"Authorization": f"Bearer {token}"},
+    )
     assert res.status_code == 400
     assert "Invalid order status" in res.text
 

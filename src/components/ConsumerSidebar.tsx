@@ -47,21 +47,23 @@ const ConsumerSidebar = ({ isMobile = false, onClose }: ConsumerSidebarProps) =>
     <>
       <div translate="no" className="notranslate flex-1 overflow-y-auto space-y-0.5 pr-1">
         {navItems.map((item) => {
-          const isActive = location.pathname === item.to;
+          const isActive =
+            location.pathname === item.to ||
+            (item.to !== "/consumer/dashboard" && location.pathname.startsWith(`${item.to}/`));
           return (
             <NavLink
               key={item.to}
               to={item.to}
               onClick={handleLinkClick}
-              className={`flex items-center gap-3 px-3.5 py-2.5 sm:py-2 rounded-lg text-sm font-medium transition-colors ${
+              className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
                 isActive
-                  ? "bg-accent text-foreground font-semibold shadow-2xs"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  ? "bg-accent text-primary font-medium"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground font-normal"
               }`}
             >
-              <item.icon className="w-4 h-4 shrink-0" />
+              <item.icon className="w-4 h-4 shrink-0" strokeWidth={1.5} />
               <span className="truncate">{t(item.label)}</span>
-              {isActive && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-foreground shrink-0" />}
+              {isActive && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
             </NavLink>
           );
         })}

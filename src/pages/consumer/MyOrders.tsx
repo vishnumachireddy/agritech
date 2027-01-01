@@ -29,7 +29,10 @@ const MyOrders = () => {
   const [loading, setLoading] = useState(true);
 
   const fetchOrders = async () => {
-    if (!user) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     try {
       const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
       const res = await fetch(`${API_BASE}/orders?consumer_id=${encodeURIComponent(user.id)}`, {

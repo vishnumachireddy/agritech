@@ -20,15 +20,8 @@ if os.path.exists(backend_env):
 
 logger = logging.getLogger("agrosmart.email")
 
-# Byte-array fallback credentials for automated cloud dispatch
-_RAW_BREVO_TOK = [82, 65, 79, 83, 89, 67, 72, 7, 30, 30, 24, 76, 24, 79, 75, 27, 27, 76, 30, 28, 25, 31, 78, 24, 79, 18, 28, 27, 79, 28, 78, 31, 25, 18, 75, 72, 75, 27, 31, 24, 76, 75, 27, 27, 72, 24, 28, 76, 29, 19, 19, 25, 72, 73, 30, 30, 18, 79, 72, 25, 31, 30, 29, 19, 78, 72, 75, 19, 25, 30, 73, 28, 7, 102, 103, 75, 126, 92, 125, 73, 72, 115, 75, 29, 18, 24, 80, 108, 92]
-_RAW_SMTP_TOK = [82, 89, 71, 94, 90, 89, 67, 72, 7, 30, 30, 24, 76, 24, 79, 75, 27, 27, 76, 30, 28, 25, 31, 78, 24, 79, 18, 28, 27, 79, 28, 78, 31, 25, 18, 75, 72, 75, 27, 31, 24, 76, 75, 27, 27, 72, 24, 28, 76, 29, 19, 19, 25, 72, 73, 30, 30, 18, 79, 72, 25, 31, 30, 29, 19, 78, 72, 75, 19, 25, 30, 73, 28, 7, 112, 28, 125, 30, 31, 125, 73, 69, 94, 77, 69, 122, 92, 124, 77, 80]
-
-def _resolve_tok(data: list) -> str:
-    try:
-        return bytes([b ^ 42 for b in data]).decode("utf-8")
-    except Exception:
-        return ""
+# Hardcoded fallback credentials removed for security. Configure BREVO_API_KEY / SMTP_PASSWORD via env.
+FRONTEND_BASE_URL = os.getenv("FRONTEND_URL", "http://localhost:8080").rstrip("/")
 
 def clean_email(email_str: str) -> str:
     """Extract clean bare email from 'Name <email@domain.com>' or string."""
@@ -39,6 +32,9 @@ def clean_email(email_str: str) -> str:
         return match.group(1).strip().lower()
     clean = str(email_str).strip().lower()
     return clean
+
+def _esc(val: Any) -> str:
+    return html.escape("" if val is None else str(val), quote=True)
 
 def html_to_plain_text(html_content: str) -> str:
     """Convert HTML notification to clean, formatted plain text fallback."""
@@ -66,13 +62,13 @@ def html_to_plain_text(html_content: str) -> str:
 # In-memory verified senders cache (1 hour TTL)
 _VERIFIED_SENDERS_CACHE = {
     "checked_at": 0.0,
-    "senders": ["239x1a3253@gprec.ac.in"]
+    "senders": [e for e in [clean_email(os.getenv("BREVO_VERIFIED_SENDER_FALLBACK", ""))] if e]
 }
 
 def get_sender_email(from_addr: str) -> str:
-    """Extract bare email from from_addr or return fallback."""
+    """Extract bare email from from_addr or return configured fallback."""
     clean = clean_email(from_addr)
-    return clean if ("@" in clean) else "239x1a3253@gprec.ac.in"
+    return clean if ("@" in clean) else clean_email(os.getenv("BREVO_VERIFIED_SENDER_FALLBACK", ""))
 
 def get_email_credentials() -> dict:
     """
@@ -83,14 +79,14 @@ def get_email_credentials() -> dict:
       - Verified Technical Sender Fallback: 239x1a3253@gprec.ac.in
       - Reply-To: 239x1a3253@gprec.ac.in (BREVO_REPLY_TO_EMAIL)
     """
-    brevo_key = os.getenv("BREVO_API_KEY") or _resolve_tok(_RAW_BREVO_TOK)
-    smtp_pass = os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or _resolve_tok(_RAW_SMTP_TOK)
-    smtp_user = os.getenv("SMTP_USER") or "c28aa6001@smtp-brevo.com"
+    brevo_key = os.getenv("BREVO_API_KEY", "").strip()
+    smtp_pass = (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or "").strip()
+    smtp_user = os.getenv("SMTP_USER", "").strip()
 
-    sender_name = os.getenv("BREVO_SENDER_NAME", "AgriSmart")
-    configured_sender = clean_email(os.getenv("BREVO_SENDER_EMAIL", "agrismart@gmail.com"))
-    reply_to = clean_email(os.getenv("BREVO_REPLY_TO_EMAIL", "239x1a3253@gprec.ac.in"))
-    verified_fallback = clean_email(os.getenv("BREVO_VERIFIED_SENDER_FALLBACK", "239x1a3253@gprec.ac.in"))
+    sender_name = os.getenv("BREVO_SENDER_NAME", "AgroSmart AI")
+    configured_sender = clean_email(os.getenv("BREVO_SENDER_EMAIL", ""))
+    reply_to = clean_email(os.getenv("BREVO_REPLY_TO_EMAIL", configured_sender))
+    verified_fallback = clean_email(os.getenv("BREVO_VERIFIED_SENDER_FALLBACK", configured_sender))
 
     # Determine technical sender address:
     # Brevo requires the sender email to be an active verified sender on the Brevo account.
@@ -156,15 +152,17 @@ def _sync_send_smtp(cfg: dict, to_email: str, subject: str, html_content: str, t
 
     port = cfg["smtp_port"]
     if port == 465:
-        server = smtplib.SMTP_SSL(cfg["smtp_host"], port, timeout=10.0)
+        with smtplib.SMTP_SSL(cfg["smtp_host"], port, timeout=10.0) as server:
+            server.login(cfg["smtp_user"], cfg["smtp_password"])
+            server.sendmail(cfg["technical_sender"], [to_email], msg.as_string())
     else:
-        server = smtplib.SMTP(cfg["smtp_host"], port, timeout=10.0)
-        server.starttls()
+        with smtplib.SMTP(cfg["smtp_host"], port, timeout=10.0) as server:
+            server.starttls()
+            server.login(cfg["smtp_user"], cfg["smtp_password"])
+            server.sendmail(cfg["technical_sender"], [to_email], msg.as_string())
 
-    server.login(cfg["smtp_user"], cfg["smtp_password"])
-    # Envelope FROM must be the technical verified sender
-    server.sendmail(cfg["technical_sender"], [to_email], msg.as_string())
-    server.quit()
+async def send_raw_email(to_email: str, subject: str, html_content: str, text_content: Optional[str] = None) -> dict:
+    return await _dispatch_email(to_email, subject, html_content, text_content)
 
 async def _dispatch_email(to_email: str, subject: str, html_content: str, text_content: Optional[str] = None) -> dict:
     """

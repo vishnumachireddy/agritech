@@ -50,6 +50,7 @@ def test_soft_delete_excludes_record_and_admin_restore_reappears(client: TestCli
     res = client.post(
         "/api/crops",
         json={"id": crop_id, "name": "Test Brinjal", "price": 42, "quantity": 120, "farmer_id": "farmer-demo-1"},
+        headers=farmer_hdr,
     )
     assert res.status_code == 200
     assert res.json().get("is_deleted") is False
@@ -234,7 +235,7 @@ def test_archival_retention_and_protected_purge_rules(client: TestClient):
         backup_id = real_arch.json()["summary"]["notifications"]["backup_id"]
         assert backup_id in ARCHIVE_BACKUPS
 
-        norm = client.get("/api/notifications", params={"id": old_notif_id})
+        norm = client.get("/api/notifications", params={"id": old_notif_id}, headers=admin_hdr)
         assert all(r.get("id") != old_notif_id for r in norm.json())
 
         # 6. Purge without valid backup_id MUST fail with 400

@@ -1,14 +1,19 @@
-// Mock Supabase client translating queries to FastAPI + MongoDB backend with WebSocket support
+// Supabase-compatible client translating queries to FastAPI + MongoDB backend with authenticated WebSocket support
 import { API_BASE, WS_DB_EVENTS } from "@/config";
+import { reportWsEvent } from "@/lib/monitoring";
 const WS_BASE = WS_DB_EVENTS;
 
-const getToken = () => localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+const getToken = () => {
+  if (typeof window === "undefined") return null;
+  const t = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+  return t && t !== "null" && t !== "undefined" ? t : null;
+};
 
 const getHeaders = () => {
   const token = getToken();
   return {
     "Content-Type": "application/json",
-    ...(token ? { "Authorization": `Bearer ${token}` } : {})
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 };
 
@@ -21,8 +26,9 @@ const notifyDatabaseChange = (table: string, eventType: string, data?: any) => {
 };
 
 // WebSocket Client for Real-Time Event Synchronization
-// - Only connects when authenticated (avoids unauthenticated reconnect storms on /login & landing pages)
-// - Uses capped exponential backoff with jitter + pauses on hidden/offline tabs so it can never trigger 429 storms
+// - Connects only when authenticated
+// - Sends JWT auth frame on open, tracks heartbeat RTT & reconnect telemetry
+// - Cleanly pauses & closes on hidden tab so resume restores live heartbeat
 class RealtimeWebSocketClient {
   ws: WebSocket | null = null;
   reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -32,12 +38,15 @@ class RealtimeWebSocketClient {
   maxRetries = 5;
   retryCount = 0;
   manuallyClosed = false;
+  lastPingSentAt: number | null = null;
 
   constructor() {
     if (typeof window !== "undefined") {
       window.addEventListener("agri_auth_changed", () => {
         if (getToken()) {
           this.retryCount = 0;
+          this.manuallyClosed = false;
+          this.disconnect();
           this.manuallyClosed = false;
           this.connect();
         } else {
@@ -54,7 +63,17 @@ class RealtimeWebSocketClient {
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) {
           this.clearTimers();
+          if (this.ws) {
+            try {
+              this.ws.onclose = null;
+              this.ws.close();
+            } catch {
+              // Socket already closing
+            }
+            this.ws = null;
+          }
         } else if (getToken() && !this.ws && this.retryCount < this.maxRetries) {
+          this.manuallyClosed = false;
           this.connect();
         }
       });
@@ -80,7 +99,9 @@ class RealtimeWebSocketClient {
         this.ws.onclose = null;
         this.ws.onerror = null;
         this.ws.close();
-      } catch {}
+      } catch {
+        // Ignored during teardown
+      }
       this.ws = null;
     }
   }
@@ -95,6 +116,7 @@ class RealtimeWebSocketClient {
     const exp = Math.min(this.baseDelay * Math.pow(2, this.retryCount), this.maxDelay);
     const jitter = Math.floor(Math.random() * 2500);
     this.retryCount += 1;
+    reportWsEvent("client_reconnects");
     this.reconnectTimeout = setTimeout(() => {
       this.connect();
     }, exp + jitter);
@@ -102,8 +124,8 @@ class RealtimeWebSocketClient {
 
   connect() {
     if (typeof window === "undefined") return;
-    // Never open unauthenticated WebSocket connections (prevents 429 storms from login/landing tabs)
-    if (!getToken()) return;
+    const token = getToken();
+    if (!token) return;
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
     if (typeof document !== "undefined" && document.hidden) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
@@ -116,11 +138,23 @@ class RealtimeWebSocketClient {
       this.ws.onopen = () => {
         this.retryCount = 0;
         this.clearTimers();
+        // Send authentication frame immediately so private table invalidations are scoped to user
+        try {
+          const activeToken = getToken();
+          if (activeToken && this.ws?.readyState === WebSocket.OPEN) {
+            this.ws.send(JSON.stringify({ type: "auth", token: activeToken }));
+          }
+        } catch {
+          // Will re-auth on reconnect
+        }
         this.pingInterval = setInterval(() => {
           if (this.ws?.readyState === WebSocket.OPEN) {
             try {
-              this.ws.send(JSON.stringify({ type: "ping" }));
-            } catch {}
+              this.lastPingSentAt = performance.now();
+              this.ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+            } catch {
+              reportWsEvent("errors", undefined, "Failed to send WebSocket ping");
+            }
           }
         }, 25000);
       };
@@ -128,24 +162,39 @@ class RealtimeWebSocketClient {
       this.ws.onmessage = (event) => {
         try {
           const payload = JSON.parse(event.data);
+          if (payload?.type === "pong" && this.lastPingSentAt !== null) {
+            const rtt = performance.now() - this.lastPingSentAt;
+            this.lastPingSentAt = null;
+            reportWsEvent("pings_received", rtt);
+            return;
+          }
+          if (payload?.type === "auth_error") {
+            reportWsEvent("auth_rejections", undefined, payload.message || "WebSocket auth rejected");
+            return;
+          }
           if (payload && payload.table) {
             notifyDatabaseChange(payload.table, payload.event || "UPDATE", payload.data);
           }
-        } catch {}
+        } catch {
+          reportWsEvent("errors", undefined, "Malformed WebSocket message received");
+        }
       };
 
       this.ws.onclose = () => {
         this.ws = null;
+        this.clearTimers();
         this.scheduleReconnect();
       };
 
       this.ws.onerror = () => {
+        reportWsEvent("errors", undefined, "WebSocket transport error");
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
           this.ws.close();
         }
       };
     } catch {
       this.ws = null;
+      reportWsEvent("errors", undefined, "WebSocket construction failed");
       this.scheduleReconnect();
     }
   }
@@ -236,7 +285,7 @@ class QueryBuilder {
     return this;
   }
 
-  async _fetch() {
+  async _fetch(): Promise<{ data: any; error: { message: string; status?: number } | null }> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
     try {
@@ -257,10 +306,12 @@ class QueryBuilder {
               if (Array.isArray(putData) && putData.length > 0) {
                 clearTimeout(timeoutId);
                 notifyDatabaseChange(this.table, "UPDATE", putData[0]);
-                return putData;
+                return { data: putData, error: null };
               }
             }
-          } catch (e) {}
+          } catch {
+            // Proceed to POST insert fallback when PUT record lookup fails
+          }
         }
         const postRes = await fetch(`${API_BASE}/${this.table}`, {
           method: "POST",
@@ -269,10 +320,13 @@ class QueryBuilder {
           signal: controller.signal
         });
         clearTimeout(timeoutId);
-        if (!postRes.ok) return [];
+        if (!postRes.ok) {
+          const errBody = await postRes.json().catch(() => null);
+          return { data: null, error: { message: errBody?.detail || `HTTP ${postRes.status}`, status: postRes.status } };
+        }
         const postData = await postRes.json();
         notifyDatabaseChange(this.table, "INSERT", postData);
-        return postData;
+        return { data: postData, error: null };
       }
 
       const url = new URL(`${API_BASE}/${this.table}`);
@@ -286,21 +340,33 @@ class QueryBuilder {
         signal: controller.signal
       });
       clearTimeout(timeoutId);
-      if (!res.ok) return [];
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        return { data: null, error: { message: errBody?.detail || `HTTP ${res.status}`, status: res.status } };
+      }
       const data = await res.json();
       if (this._method !== "GET") {
         notifyDatabaseChange(this.table, this._method);
       }
-      return data;
+      return { data, error: null };
     } catch (err: any) {
       clearTimeout(timeoutId);
-      return [];
+      return { data: null, error: { message: err?.name === "AbortError" ? "Request timed out" : (err?.message || "Network error") } };
     }
   }
 
-  async then(resolve: any, reject: any) {
+  async then(resolve: any, _reject?: any) {
     try {
-      let data = await this._fetch();
+      const result = await this._fetch();
+      if (result.error) {
+        resolve({
+          data: this._method === "GET" && !this._isSingle && !this._maybeSingle ? [] : null,
+          count: 0,
+          error: result.error,
+        });
+        return;
+      }
+      let data = result.data;
       if (this._method === "GET") {
         if (this._count) {
           resolve({ count: Array.isArray(data) ? data.length : 0, data: null, error: null });
@@ -311,12 +377,12 @@ class QueryBuilder {
         } else if (this._maybeSingle) {
           data = Array.isArray(data) ? (data.length > 0 ? data[0] : null) : data;
         }
-        resolve({ data: data || (this._isSingle || this._maybeSingle ? null : []), error: null });
+        resolve({ data: data ?? (this._isSingle || this._maybeSingle ? null : []), error: null });
       } else {
-        resolve({ data: data, error: null });
+        resolve({ data, error: null });
       }
     } catch (err: any) {
-      resolve({ data: null, error: err });
+      resolve({ data: null, error: { message: err?.message || "Unexpected query error" } });
     }
   }
 }
@@ -326,37 +392,59 @@ class SupabaseAuth {
   
   onAuthStateChange(callback: any) {
     this.listeners.push(callback);
-    return { data: { subscription: { unsubscribe: () => {} } } };
+    return {
+      data: {
+        subscription: {
+          unsubscribe: () => {
+            this.listeners = this.listeners.filter((cb) => cb !== callback);
+          },
+        },
+      },
+    };
   }
 
   async getSession() {
     const token = getToken();
-    const userStr = localStorage.getItem("user");
+    const userStr = localStorage.getItem("agri_user") || localStorage.getItem("user");
     if (token && userStr) {
-      return { data: { session: { user: JSON.parse(userStr) } }, error: null };
+      try {
+        return { data: { session: { user: JSON.parse(userStr) } }, error: null };
+      } catch {
+        return { data: { session: null }, error: { message: "Corrupted stored session" } };
+      }
     }
     return { data: { session: null }, error: null };
   }
 
   async signInWithPassword({ email, password }: any) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password }),
+        signal: controller.signal,
       });
+      clearTimeout(timer);
       if (!res.ok) throw new Error("Invalid credentials");
       const data = await res.json();
       localStorage.setItem("access_token", data.token);
+      localStorage.setItem("agri_token", data.token);
       localStorage.setItem("user", JSON.stringify(data.user));
+      localStorage.setItem("agri_user", JSON.stringify(data.user));
+      window.dispatchEvent(new Event("agri_auth_changed"));
       this.listeners.forEach(cb => cb("SIGNED_IN", { user: data.user }));
       return { data, error: null };
     } catch (err: any) {
+      clearTimeout(timer);
       return { data: null, error: err };
     }
   }
 
   async signUp({ email, password, options }: any) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const res = await fetch(`${API_BASE}/auth/register`, {
         method: "POST",
@@ -366,22 +454,31 @@ class SupabaseAuth {
           password, 
           full_name: options?.data?.full_name || "",
           role: options?.data?.role || "farmer"
-        })
+        }),
+        signal: controller.signal,
       });
+      clearTimeout(timer);
       if (!res.ok) throw new Error("Registration failed");
       const data = await res.json();
       localStorage.setItem("access_token", data.token);
+      localStorage.setItem("agri_token", data.token);
       localStorage.setItem("user", JSON.stringify(data.user));
+      localStorage.setItem("agri_user", JSON.stringify(data.user));
+      window.dispatchEvent(new Event("agri_auth_changed"));
       this.listeners.forEach(cb => cb("SIGNED_IN", { user: data.user }));
       return { data, error: null };
     } catch (err: any) {
+      clearTimeout(timer);
       return { data: null, error: err };
     }
   }
 
   async signOut() {
     localStorage.removeItem("access_token");
+    localStorage.removeItem("agri_token");
     localStorage.removeItem("user");
+    localStorage.removeItem("agri_user");
+    window.dispatchEvent(new Event("agri_auth_changed"));
     this.listeners.forEach(cb => cb("SIGNED_OUT", null));
     return { error: null };
   }
@@ -429,6 +526,14 @@ class RealtimeChannel {
           return;
         }
 
+        // Optional eq filter check (e.g. user_id=eq.abc123)
+        if (typeof filter?.filter === "string" && filter.filter.includes("=eq.") && detail.data && typeof detail.data === "object") {
+          const [col, expected] = filter.filter.split("=eq.");
+          if (col in detail.data && String(detail.data[col]) !== String(expected)) {
+            return;
+          }
+        }
+
         const payload = {
           schema: "public",
           table: detail.table,
@@ -464,16 +569,24 @@ export const supabase = {
   auth: new SupabaseAuth(),
   from: (table: string) => new QueryBuilder(table),
   rpc: async (func: string, params?: any) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch(`${API_BASE}/rpc/${func}`, {
         method: "POST",
         headers: getHeaders(),
-        body: params ? JSON.stringify(params) : undefined
+        body: params ? JSON.stringify(params) : undefined,
+        signal: controller.signal,
       });
+      clearTimeout(timer);
+      if (!res.ok) {
+        return { data: null, error: { message: `RPC ${func} failed (HTTP ${res.status})` } };
+      }
       const data = await res.json();
       return { data, error: null };
     } catch (err: any) {
-      return { data: [], error: null };
+      clearTimeout(timer);
+      return { data: null, error: { message: err?.message || "RPC network error" } };
     }
   },
   functions: {

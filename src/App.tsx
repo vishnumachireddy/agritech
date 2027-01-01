@@ -2,7 +2,7 @@ import React, { Suspense, lazy } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryCache, MutationCache } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
 import { ThemeProvider } from "@/hooks/useTheme";
@@ -11,6 +11,7 @@ import { VoiceAssistantProvider } from "@/context/VoiceAssistantContext";
 import FloatingVoiceAssistant from "@/components/voice/FloatingVoiceAssistant";
 import RoleGuard from "@/components/RoleGuard";
 import { AgriLoader } from "@/components/ui/agri-loader";
+import { captureException } from "@/lib/monitoring";
 
 // Auth pages
 import Login from "@/pages/auth/Login";
@@ -48,9 +49,16 @@ const FarmersDirectory = lazy(() => import("./pages/consumer/FarmersDirectory"))
 const AgriMarket = lazy(() => import("./pages/consumer/AgriMarket"));
 const OrderTracking = lazy(() => import("./pages/consumer/OrderTracking"));
 const FarmerOrders = lazy(() => import("./pages/FarmerOrders"));
+const MonitoringDashboard = lazy(() => import("./pages/admin/MonitoringDashboard"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    onError: (err) => captureException(err, { kind: "network", severity: "medium", module: "react_query" }),
+  }),
+  mutationCache: new MutationCache({
+    onError: (err) => captureException(err, { kind: "network", severity: "high", module: "react_query" }),
+  }),
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
@@ -139,6 +147,9 @@ const App = () => (
                     <Route path="/consumer/profile" element={<ConsumerRoute><Profile /></ConsumerRoute>} />
                     <Route path="/farmer/profile" element={<FarmerRoute><Profile /></FarmerRoute>} />
                     <Route path="/profile" element={<RoleGuard><Profile /></RoleGuard>} />
+
+                    {/* Admin Monitoring Console */}
+                    <Route path="/admin/monitoring" element={<RoleGuard allowedRole="admin"><Suspense fallback={<RouteLoader />}><MonitoringDashboard /></Suspense></RoleGuard>} />
 
                     <Route path="*" element={<NotFound />} />
                   </Routes>

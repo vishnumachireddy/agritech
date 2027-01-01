@@ -1,0 +1,34 @@
+-- PROPOSED ADDITIVE MIGRATION (DO NOT APPLY WITHOUT HUMAN APPROVAL)
+-- Addresses AUDIT_REPORT.md finding SEC-13:
+-- Enables RLS on soft-delete/archival audit tables and enforces immutability
+-- on deletion_audit_logs. Review against your live Supabase schema before applying.
+
+ALTER TABLE IF EXISTS public.retention_policies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.deletion_audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.archived_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.archive_backups ENABLE ROW LEVEL SECURITY;
+
+-- Service role / admin-only policies (adjust role check to match live auth schema)
+DROP POLICY IF EXISTS "retention_policies_read_authenticated" ON public.retention_policies;
+CREATE POLICY "retention_policies_read_authenticated"
+  ON public.retention_policies FOR SELECT
+  TO authenticated
+  USING (true);
+
+-- Prevent updates/deletes on deletion_audit_logs to enforce append-only immutability
+CREATE OR REPLACE FUNCTION public.prevent_audit_log_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  RAISE EXCEPTION 'deletion_audit_logs is append-only; % is prohibited', TG_OP;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prevent_audit_log_mutation ON public.deletion_audit_logs;
+CREATE TRIGGER trg_prevent_audit_log_mutation
+  BEFORE UPDATE OR DELETE ON public.deletion_audit_logs
+  FOR EACH ROW
+  EXECUTE FUNCTION public.prevent_audit_log_mutation();

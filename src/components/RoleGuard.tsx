@@ -3,9 +3,11 @@ import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { AgriLoader } from "@/components/ui/agri-loader";
 
+export type AppRole = "farmer" | "consumer" | "admin";
+
 interface RoleGuardProps {
   children: ReactNode;
-  allowedRole?: "farmer" | "consumer";
+  allowedRole?: AppRole | AppRole[];
 }
 
 const RoleGuard = ({ children, allowedRole }: RoleGuardProps) => {
@@ -23,9 +25,12 @@ const RoleGuard = ({ children, allowedRole }: RoleGuardProps) => {
     return <Navigate to="/auth/login" replace />;
   }
 
-  // Only redirect if a specific role was required and doesn't match
-  if (allowedRole && role && role !== allowedRole) {
-    return <Navigate to={`/${role}/dashboard`} replace />;
+  if (allowedRole) {
+    const allowedList = Array.isArray(allowedRole) ? allowedRole : [allowedRole];
+    if (!role || !allowedList.includes(role)) {
+      const home = role === "admin" ? "/admin/monitoring" : role === "consumer" ? "/consumer/dashboard" : role === "farmer" ? "/farmer/dashboard" : "/auth/login";
+      return <Navigate to={home} replace />;
+    }
   }
 
   return <>{children}</>;

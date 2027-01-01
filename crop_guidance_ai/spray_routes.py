@@ -6,7 +6,10 @@ from zoneinfo import ZoneInfo
 import uuid
 import os
 import asyncio
+import logging
 import database as _db_mod
+
+logger = logging.getLogger("agrosmart.spray")
 from database import db, spray_providers_collection, drone_bookings_collection
 from api_routes import manager, extract_token_user
 from cache_service import cache_service
@@ -203,23 +206,27 @@ IN_MEMORY_BOOKINGS = [
 ]
 
 @spray_router.post("/api/drone-bookings")
-async def create_spray_booking(req: CreateBookingRequest):
+async def create_spray_booking(req: CreateBookingRequest, authorization: Optional[str] = Header(None)):
+    auth_user = extract_token_user(authorization)
+    if not auth_user or not auth_user.get("sub"):
+        raise HTTPException(status_code=401, detail="Authentication required to create a spray booking.")
     if req.field_area <= 0:
         raise HTTPException(status_code=400, detail="Field area must be greater than 0")
 
     # Authoritative date validation (Asia/Kolkata timezone)
     validated_booking_date = validate_booking_date(req.booking_date)
 
-    # Duplicate / idempotency guard (prevents double bookings from voice retries or double-taps)
-    req_farmer_id = req.farmer_id or "farmer-demo-1"
+    # Enforce owner identity from verified JWT (admin may specify farmer_id for support)
+    req_farmer_id = req.farmer_id if (auth_user.get("role") == "admin" and req.farmer_id) else auth_user["sub"]
     if req.client_request_id:
         existing_dup = None
-        try:
-            existing_dup = await drone_bookings_collection.find_one(
-                {"client_request_id": req.client_request_id}, {"_id": 0}
-            )
-        except Exception:
-            existing_dup = None
+        if _db_mod.is_mongo_online:
+            try:
+                existing_dup = await drone_bookings_collection.find_one(
+                    {"client_request_id": req.client_request_id}, {"_id": 0}
+                )
+            except Exception:
+                existing_dup = None
         if not existing_dup:
             existing_dup = next(
                 (b for b in IN_MEMORY_BOOKINGS if b.get("client_request_id") == req.client_request_id),
@@ -238,6 +245,7 @@ async def create_spray_booking(req: CreateBookingRequest):
             and b.get("booking_date") == validated_booking_date
             and b.get("preferred_time") == req.preferred_time
             and b.get("status") == "PENDING"
+            and is_active_record(b)
         ):
             try:
                 created_dt = datetime.fromisoformat(str(b.get("created_at", "")).replace("Z", ""))
@@ -246,19 +254,24 @@ async def create_spray_booking(req: CreateBookingRequest):
             except Exception:
                 pass
 
-    # Fetch authoritative rate from provider record
+    # Fetch authoritative rate from provider record (never invent default rates silently)
     provider = None
-    try:
-        provider = await spray_providers_collection.find_one({"id": req.provider_id}, {"_id": 0})
-    except Exception as e:
-        print(f"MongoDB query fallback for single provider: {e}")
-    
+    if _db_mod.is_mongo_online:
+        try:
+            provider = await spray_providers_collection.find_one({"id": req.provider_id}, {"_id": 0})
+        except Exception as e:
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB query fallback for single provider: %s", e)
+
     if not provider:
         provider = next((p for p in DEFAULT_PROVIDERS if p["id"] == req.provider_id), None)
-    
-    rate_per_acre = provider.get("rate_per_acre", 500.0) if provider else 500.0
-    provider_name = provider.get("provider_name", "Regional Spray Operator") if provider else "Regional Spray Operator"
-    provider_phone = provider.get("phone", "+91 98765 43210") if provider else "+91 98765 43210"
+
+    if not provider:
+        raise HTTPException(status_code=404, detail=f"Spray provider '{req.provider_id}' not found.")
+
+    rate_per_acre = float(provider["rate_per_acre"])
+    provider_name = provider["provider_name"]
+    provider_phone = provider.get("phone", "")
 
     # Server-side cost calculation: area * rate
     calculated_cost = round(req.field_area * rate_per_acre, 2)
@@ -267,7 +280,7 @@ async def create_spray_booking(req: CreateBookingRequest):
     booking_doc = {
         "id": booking_id,
         "booking_id": booking_id,
-        "farmer_id": req.farmer_id or "farmer-demo-1",
+        "farmer_id": req_farmer_id,
         "farmer_name": req.farmer_name or "Farmer",
         "farmer_email": req.farmer_email or "",
         "farmer_phone": req.farmer_contact,
@@ -285,21 +298,24 @@ async def create_spray_booking(req: CreateBookingRequest):
         "provider_rate": rate_per_acre,
         "estimated_cost": calculated_cost,
         "status": "PENDING",
+        "is_deleted": False,
+        "is_archived": False,
         "client_request_id": req.client_request_id,
         "created_at": datetime.utcnow().isoformat(),
         "updated_at": datetime.utcnow().isoformat()
     }
 
-    try:
-        await drone_bookings_collection.insert_one(booking_doc)
-    except Exception as e:
-        print(f"MongoDB insert warning for booking: {e}")
+    if _db_mod.is_mongo_online:
+        try:
+            await drone_bookings_collection.insert_one(dict(booking_doc))
+        except Exception as e:
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.error("MongoDB insert error for booking: %s", e)
 
     booking_doc.pop("_id", None)
     IN_MEMORY_BOOKINGS.insert(0, dict(booking_doc))
 
-    # Broadcast WebSocket event live
-    await manager.broadcast("drone_bookings", "INSERT")
+    await manager.broadcast("drone_bookings", "INSERT", {"id": booking_id, "farmer_id": req_farmer_id, "provider_id": req.provider_id, "status": "PENDING"})
     asyncio.create_task(dispatch_automated_drone_email(booking_doc, "PENDING"))
     try:
         await cache_service.delete_namespace("drone_bookings")
@@ -315,9 +331,12 @@ async def get_spray_bookings(
     authorization: Optional[str] = Header(None),
 ):
     auth_user = extract_token_user(authorization)
+    if not auth_user or not auth_user.get("sub"):
+        raise HTTPException(status_code=401, detail="Authentication required to view spray bookings.")
+
     effective_farmer_id = farmer_id
-    # Strict privacy scoping: when authenticated as a farmer, never allow reading another farmer's bookings
-    if auth_user and auth_user.get("role") == "farmer" and auth_user.get("sub"):
+    # Strict privacy scoping: farmers only see their own bookings
+    if auth_user.get("role") == "farmer":
         effective_farmer_id = auth_user["sub"]
 
     base_query = {}
@@ -335,11 +354,10 @@ async def get_spray_bookings(
             bookings = await cursor.to_list(length=200)
             mongo_succeeded = True
         except Exception as e:
-            _db_mod.mark_mongo_offline()
-            print(f"MongoDB query fallback for spray bookings: {e}")
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB query fallback for spray bookings: %s", e)
             bookings = []
 
-    # Only fall back to in-memory records when MongoDB query failed/offline; never leak demo bookings into online DB empty results
     if not mongo_succeeded and not bookings:
         filtered = [b for b in IN_MEMORY_BOOKINGS if is_active_record(b)]
         if effective_farmer_id:
@@ -352,6 +370,8 @@ async def get_spray_bookings(
 @spray_router.get("/api/drone-bookings/{booking_id}")
 async def get_single_booking(booking_id: str, authorization: Optional[str] = Header(None)):
     auth_user = extract_token_user(authorization)
+    if not auth_user or not auth_user.get("sub"):
+        raise HTTPException(status_code=401, detail="Authentication required to view booking details.")
     booking = None
     if _db_mod.is_mongo_online:
         try:
@@ -360,8 +380,8 @@ async def get_single_booking(booking_id: str, authorization: Optional[str] = Hea
                 {"_id": 0},
             )
         except Exception as e:
-            _db_mod.mark_mongo_offline()
-            print(f"MongoDB query fallback for single booking: {e}")
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB query fallback for single booking: %s", e)
     if not booking:
         booking = next(
             (
@@ -372,7 +392,7 @@ async def get_single_booking(booking_id: str, authorization: Optional[str] = Hea
         )
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
-    if auth_user and auth_user.get("role") == "farmer" and booking.get("farmer_id") != auth_user.get("sub"):
+    if auth_user.get("role") == "farmer" and booking.get("farmer_id") != auth_user.get("sub"):
         raise HTTPException(status_code=403, detail="Unauthorized: Cannot access another farmer's booking.")
     return booking
 
@@ -385,17 +405,20 @@ async def soft_delete_booking(
 ):
     """Soft-deletes a spray booking while preserving its history and recording an audit trail."""
     auth_user = extract_token_user(authorization)
-    actor_id = (auth_user or {}).get("sub") or "system"
-    actor_role = (auth_user or {}).get("role") or "system"
+    if not auth_user or not auth_user.get("sub"):
+        raise HTTPException(status_code=401, detail="Authentication required to delete a booking.")
+    actor_id = auth_user["sub"]
+    actor_role = auth_user.get("role") or "user"
 
     existing = None
-    try:
-        existing = await drone_bookings_collection.find_one(
-            not_deleted_mongo_filter({"$or": [{"id": booking_id}, {"booking_id": booking_id}]}),
-            {"_id": 0},
-        )
-    except Exception:
-        existing = None
+    if _db_mod.is_mongo_online:
+        try:
+            existing = await drone_bookings_collection.find_one(
+                not_deleted_mongo_filter({"$or": [{"id": booking_id}, {"booking_id": booking_id}]}),
+                {"_id": 0},
+            )
+        except Exception as e:
+            _db_mod.mark_mongo_offline(error=str(e))
     if not existing:
         existing = next(
             (
@@ -406,17 +429,19 @@ async def soft_delete_booking(
         )
     if not existing:
         raise HTTPException(status_code=404, detail="Booking not found or already deleted")
-    if auth_user and actor_role == "farmer" and existing.get("farmer_id") != actor_id:
-        raise HTTPException(status_code=403, detail="Unauthorized: Cannot delete another farmer's booking.")
+    if actor_role != "admin" and existing.get("farmer_id") != actor_id:
+        raise HTTPException(status_code=403, detail="Unauthorized: Cannot delete another user's booking.")
 
     sd_fields = build_soft_delete_fields(actor_id=actor_id, reason=reason or "Soft deleted booking")
-    try:
-        await drone_bookings_collection.update_many(
-            {"$or": [{"id": booking_id}, {"booking_id": booking_id}]},
-            {"$set": sd_fields},
-        )
-    except Exception as e:
-        print(f"MongoDB soft-delete warning for booking: {e}")
+    if _db_mod.is_mongo_online:
+        try:
+            await drone_bookings_collection.update_many(
+                {"$or": [{"id": booking_id}, {"booking_id": booking_id}]},
+                {"$set": sd_fields},
+            )
+        except Exception as e:
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB soft-delete warning for booking: %s", e)
 
     for b in IN_MEMORY_BOOKINGS:
         if b.get("id") == booking_id or b.get("booking_id") == booking_id:
@@ -432,7 +457,7 @@ async def soft_delete_booking(
         db=db,
         is_mongo_online=_db_mod.is_mongo_online,
     )
-    await manager.broadcast("drone_bookings", "DELETE", {"id": booking_id, "soft_deleted": True})
+    await manager.broadcast("drone_bookings", "DELETE", {"id": booking_id, "farmer_id": existing.get("farmer_id"), "soft_deleted": True})
     try:
         await cache_service.delete_namespace("drone_bookings")
     except Exception:
@@ -440,22 +465,40 @@ async def soft_delete_booking(
     return {"status": "soft_deleted", "booking_id": booking_id, "deleted_at": sd_fields["deleted_at"]}
 
 @spray_router.put("/api/drone-bookings/{booking_id}/status")
-async def update_booking_status(booking_id: str, req: UpdateStatusRequest):
+async def update_booking_status(booking_id: str, req: UpdateStatusRequest, authorization: Optional[str] = Header(None)):
+    auth_user = extract_token_user(authorization)
+    if not auth_user or not auth_user.get("sub"):
+        raise HTTPException(status_code=401, detail="Authentication required to update booking status.")
+
     existing = None
-    try:
-        existing = await drone_bookings_collection.find_one({"$or": [{"id": booking_id}, {"booking_id": booking_id}]}, {"_id": 0})
-    except Exception as e:
-        print(f"MongoDB query fallback for update status: {e}")
-    
+    if _db_mod.is_mongo_online:
+        try:
+            existing = await drone_bookings_collection.find_one(
+                not_deleted_mongo_filter({"$or": [{"id": booking_id}, {"booking_id": booking_id}]}),
+                {"_id": 0},
+            )
+        except Exception as e:
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB query fallback for update status: %s", e)
+
     if not existing:
-        existing = next((b for b in IN_MEMORY_BOOKINGS if b.get("id") == booking_id or b.get("booking_id") == booking_id), None)
-    
+        existing = next(
+            (b for b in IN_MEMORY_BOOKINGS if is_active_record(b) and (b.get("id") == booking_id or b.get("booking_id") == booking_id)),
+            None,
+        )
+
     if not existing:
         raise HTTPException(status_code=404, detail="Booking not found")
 
-    current_status = existing.get("status", "PENDING")
     new_status = req.status.upper()
+    role = auth_user.get("role")
+    if role == "farmer":
+        if existing.get("farmer_id") != auth_user.get("sub"):
+            raise HTTPException(status_code=403, detail="Unauthorized: Cannot modify another farmer's booking.")
+        if new_status != "CANCELLED":
+            raise HTTPException(status_code=403, detail="Farmers may only cancel their own bookings.")
 
+    current_status = existing.get("status", "PENDING")
     allowed = VALID_TRANSITIONS.get(current_status, [])
     if new_status not in allowed:
         raise HTTPException(
@@ -490,23 +533,25 @@ async def update_booking_status(booking_id: str, req: UpdateStatusRequest):
         if req.notes:
             update_fields["rejection_reason"] = req.notes.strip()
 
-    try:
-        await drone_bookings_collection.update_many(
-            {"$or": [{"id": booking_id}, {"booking_id": booking_id}]},
-            {"$set": update_fields}
-        )
-    except Exception as e:
-        print(f"MongoDB update warning for status: {e}")
+    if _db_mod.is_mongo_online:
+        try:
+            await drone_bookings_collection.update_many(
+                not_deleted_mongo_filter({"$or": [{"id": booking_id}, {"booking_id": booking_id}]}),
+                {"$set": update_fields}
+            )
+        except Exception as e:
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB update warning for status: %s", e)
 
-    # Re-fetch authoritative updated document from database
     refreshed = None
-    try:
-        refreshed = await drone_bookings_collection.find_one(
-            {"$or": [{"id": booking_id}, {"booking_id": booking_id}]},
-            {"_id": 0}
-        )
-    except Exception:
-        refreshed = None
+    if _db_mod.is_mongo_online:
+        try:
+            refreshed = await drone_bookings_collection.find_one(
+                {"$or": [{"id": booking_id}, {"booking_id": booking_id}]},
+                {"_id": 0}
+            )
+        except Exception:
+            refreshed = None
 
     if not refreshed:
         existing.update(update_fields)
@@ -514,14 +559,11 @@ async def update_booking_status(booking_id: str, req: UpdateStatusRequest):
     else:
         existing.update(refreshed)
 
-    # Also update in-memory cache
     for b in IN_MEMORY_BOOKINGS:
         if b.get("id") == booking_id or b.get("booking_id") == booking_id:
             b.update(update_fields)
 
-    # Broadcast WebSocket update event live
-    await manager.broadcast("drone_bookings", "UPDATE")
-    # Dispatch accurate event-specific email ONLY AFTER database update succeeds
+    await manager.broadcast("drone_bookings", "UPDATE", {"id": booking_id, "farmer_id": existing.get("farmer_id"), "status": new_status})
     asyncio.create_task(dispatch_automated_drone_email(refreshed, new_status))
     try:
         await cache_service.delete_namespace("drone_bookings")

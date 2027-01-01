@@ -1,5 +1,6 @@
 import httpx
 import asyncio
+import logging
 from fastapi import APIRouter, HTTPException, Depends, Header, UploadFile, File, Form
 from pydantic import BaseModel
 import os
@@ -8,16 +9,28 @@ from typing import Optional
 import datetime
 import json
 import re
+import time
 import uuid
 import io
 from email_service import send_weather_alert_email
 from cache_service import cache_service
 from soft_delete import not_deleted_mongo_filter, is_active_record
 
+logger = logging.getLogger("agrosmart.edge")
 weather_router = APIRouter()
 
 # Limit concurrent AI calls to protect upstream Groq API and worker thread pool
 GROQ_SEMAPHORE = asyncio.Semaphore(10)
+_MAX_BASE64_BYTES = 8_000_000  # ~6 MB binary payload limit
+_SHARED_GROQ_CLIENT = None
+_SHARED_GROQ_KEY = None
+
+def _get_groq_client(api_key: str) -> Groq:
+    global _SHARED_GROQ_CLIENT, _SHARED_GROQ_KEY
+    if _SHARED_GROQ_CLIENT is None or _SHARED_GROQ_KEY != api_key:
+        _SHARED_GROQ_CLIENT = Groq(api_key=api_key, timeout=20.0)
+        _SHARED_GROQ_KEY = api_key
+    return _SHARED_GROQ_CLIENT
 
 from dotenv import load_dotenv
 
@@ -79,7 +92,7 @@ async def reverse_geocode(lat: float, lon: float) -> dict:
                 parts = [p for p in [village or city, mandal, district, state] if p]
                 formatted = ", ".join(parts) if parts else data.get("display_name", f"{lat:.4f}, {lon:.4f}")
                 
-                return {
+                result = {
                     "village": village,
                     "city": city,
                     "mandal": mandal,
@@ -90,36 +103,42 @@ async def reverse_geocode(lat: float, lon: float) -> dict:
                     "verified": True,
                     "source": "gps_reverse_geocoded"
                 }
+                await cache_service.set("geocode", geo_key, result, ttl_seconds=86400)
+                return result
     except Exception as e:
-        print(f"Nominatim reverse geocode exception: {e}")
+        logger.debug("Nominatim reverse geocode exception: %s", e)
 
-    # 2. OpenWeather reverse geocoding fallback
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            res = await client.get(
-                f"http://api.openweathermap.org/geo/1.0/reverse?lat={lat}&lon={lon}&limit=1&appid={WEATHER_API_KEY}"
-            )
-            if res.status_code == 200:
-                items = res.json()
-                if items and len(items) > 0:
-                    item = items[0]
-                    city = item.get("name")
-                    state = item.get("state")
-                    country = item.get("country", "IN")
-                    parts = [p for p in [city, state] if p]
-                    return {
-                        "village": None,
-                        "city": city,
-                        "mandal": None,
-                        "district": None,
-                        "state": state,
-                        "country": country,
-                        "formatted_location": ", ".join(parts) if parts else f"{lat:.4f}, {lon:.4f}",
-                        "verified": True,
-                        "source": "openweather_reverse_geocoded"
-                    }
-    except Exception as e:
-        print(f"OpenWeather reverse geocode fallback exception: {e}")
+    # 2. OpenWeather reverse geocoding fallback (HTTPS with safe query params)
+    if WEATHER_API_KEY:
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                res = await client.get(
+                    "https://api.openweathermap.org/geo/1.0/reverse",
+                    params={"lat": lat, "lon": lon, "limit": 1, "appid": WEATHER_API_KEY},
+                )
+                if res.status_code == 200:
+                    items = res.json()
+                    if items and len(items) > 0:
+                        item = items[0]
+                        city = item.get("name")
+                        state = item.get("state")
+                        country = item.get("country", "IN")
+                        parts = [p for p in [city, state] if p]
+                        result = {
+                            "village": None,
+                            "city": city,
+                            "mandal": None,
+                            "district": None,
+                            "state": state,
+                            "country": country,
+                            "formatted_location": ", ".join(parts) if parts else f"{lat:.4f}, {lon:.4f}",
+                            "verified": True,
+                            "source": "openweather_reverse_geocoded"
+                        }
+                        await cache_service.set("geocode", geo_key, result, ttl_seconds=86400)
+                        return result
+        except Exception as e:
+            logger.debug("OpenWeather reverse geocode fallback exception: %s", e)
 
     return {
         "village": None,
@@ -488,7 +507,9 @@ class WeatherAlertEmailRequest(BaseModel):
     advisory: Optional[str] = "Heavy precipitation and gusty winds detected. Ensure field drainage channels are open and suspend spraying."
 
 @weather_router.post("/api/weather/alert-email")
-async def trigger_weather_alert_email(req: WeatherAlertEmailRequest):
+async def trigger_weather_alert_email(req: WeatherAlertEmailRequest, authorization: Optional[str] = Header(None)):
+    from api_routes import require_token_user
+    require_token_user(authorization)
     if not req.email or "@" not in req.email:
         raise HTTPException(status_code=400, detail="Valid recipient email address is required")
 
@@ -551,13 +572,17 @@ class AutomatedDefenseScanRequest(BaseModel):
     force_alert: Optional[bool] = False
 
 @weather_router.post("/api/weather/automated-defense-scan")
-async def automated_defense_scan(req: AutomatedDefenseScanRequest):
+async def automated_defense_scan(req: AutomatedDefenseScanRequest, authorization: Optional[str] = Header(None)):
     """
     Real-time automated agro-meteorological monitoring scanner.
     Analyzes atmospheric conditions and dispatches high-priority email alerts
     automatically if heavy rain or high wind speeds threaten crops.
     """
-    recipient_email = req.email or os.getenv("DEFAULT_ALERT_EMAIL", "239x1a3253@gprec.ac.in")
+    from api_routes import require_token_user
+    require_token_user(authorization)
+    recipient_email = req.email or os.getenv("DEFAULT_ALERT_EMAIL", "").strip()
+    if not recipient_email or "@" not in recipient_email:
+        raise HTTPException(status_code=400, detail="Recipient email is required for weather defense alerts.")
 
     weather_payload = await get_weather(WeatherRequest(region=req.location_name, lat=req.lat, lon=req.lon))
     current = weather_payload.get("current", {})
@@ -634,22 +659,26 @@ async def execute_proactive_weather_monitoring(force_check: bool = False) -> dic
     alerts_suppressed = 0
     dispatched_details = []
 
-    # 1. Fetch registered farmers
+    # 1. Fetch registered farmers (include coordinates & exclude soft-deleted records)
     farmers_to_scan = []
     if is_mongo_online:
         try:
-            cursor = profiles_collection.find({"role": "farmer"}, {"id": 1, "email": 1, "full_name": 1, "region": 1, "location": 1, "_id": 0})
+            cursor = profiles_collection.find(
+                not_deleted_mongo_filter({"role": "farmer"}),
+                {"id": 1, "email": 1, "full_name": 1, "region": 1, "location": 1, "lat": 1, "lon": 1, "latitude": 1, "longitude": 1, "_id": 0},
+            )
             farmers_to_scan = await cursor.to_list(length=200)
         except Exception as e:
-            logger.warning(f"Error querying farmers for proactive weather scan: {e}")
+            logger.warning("Error querying farmers for proactive weather scan: %s", e)
 
-    # Fallback to demo farmer if none returned or DB offline
+    # Fallback to configured alert address only if DB offline / no farmers loaded
     if not farmers_to_scan:
+        fallback_email = os.getenv("DEFAULT_ALERT_EMAIL", "").strip()
         farmers_to_scan = [
             {
                 "id": "farmer-demo-1",
-                "email": os.getenv("DEFAULT_ALERT_EMAIL", "239x1a3253@gprec.ac.in"),
-                "full_name": "Ramesh Kumar",
+                "email": fallback_email or "farmer@agri.com",
+                "full_name": "Demo Farmer",
                 "region": "Kurnool, Andhra Pradesh",
                 "lat": 15.8281,
                 "lon": 78.0373
@@ -665,8 +694,8 @@ async def execute_proactive_weather_monitoring(force_check: bool = False) -> dic
         farmer_id = farmer.get("id", str(uuid.uuid4()))
         farmer_name = farmer.get("full_name", "Farmer")
         location_name = farmer.get("region") or farmer.get("location") or "Andhra Pradesh"
-        lat = farmer.get("lat")
-        lon = farmer.get("lon")
+        lat = farmer.get("lat") if farmer.get("lat") is not None else farmer.get("latitude")
+        lon = farmer.get("lon") if farmer.get("lon") is not None else farmer.get("longitude")
 
         try:
             # Query weather for this farmer's specific location
@@ -689,7 +718,8 @@ async def execute_proactive_weather_monitoring(force_check: bool = False) -> dic
                 cond_text = str(day.get("condition", "")).lower()
                 if "thunder" in cond_text or day.get("weather_code") in (95, 96, 99):
                     has_forecast_thunder = True
-                f_temp = float(day.get("temp_max", day.get("temperature", 30.0)))
+                f_temp_raw = day.get("temp_max", day.get("temperature", 30.0))
+                f_temp = float(f_temp_raw) if f_temp_raw is not None else 30.0
                 if f_temp > max_forecast_temp:
                     max_forecast_temp = f_temp
 
@@ -871,10 +901,12 @@ class ProactiveMonitoringTriggerRequest(BaseModel):
     force_check: Optional[bool] = False
 
 @weather_router.post("/api/weather/run-proactive-monitoring")
-async def trigger_proactive_monitoring(req: Optional[ProactiveMonitoringTriggerRequest] = None):
+async def trigger_proactive_monitoring(req: Optional[ProactiveMonitoringTriggerRequest] = None, authorization: Optional[str] = Header(None)):
     """
-    Administrative / test endpoint to trigger a proactive weather scan across all registered farmers.
+    Administrative endpoint to trigger a proactive weather scan across all registered farmers.
     """
+    from api_routes import _require_admin
+    _require_admin(authorization)
     force = req.force_check if req else False
     summary = await execute_proactive_weather_monitoring(force_check=force)
     return {
@@ -1308,23 +1340,33 @@ async def voice_tts(req: VoiceTTSRequest):
         return Response(content=_TTS_CACHE[cache_key], media_type="audio/mpeg", headers={"X-TTS-Cache": "HIT", "X-TTS-Voice": candidate_voices[0]})
 
     last_err = None
-    for voice_name in candidate_voices:
+    for idx, voice_name in enumerate(candidate_voices):
+        t0 = time.perf_counter()
         try:
-            comm = edge_tts.Communicate(clean_text, voice_name)
-            audio_chunks = []
-            async for msg in comm.stream():
-                if msg.get("type") == "audio":
-                    audio_chunks.append(msg["data"])
-            audio_bytes = b"".join(audio_chunks)
+            async def _stream_tts():
+                comm = edge_tts.Communicate(clean_text, voice_name)
+                audio_chunks = []
+                async for msg in comm.stream():
+                    if msg.get("type") == "audio":
+                        audio_chunks.append(msg["data"])
+                return b"".join(audio_chunks)
+
+            audio_bytes = await asyncio.wait_for(_stream_tts(), timeout=12.0)
+            lat_ms = (time.perf_counter() - t0) * 1000.0
             if audio_bytes:
                 if len(_TTS_CACHE) >= _TTS_CACHE_MAX:
                     oldest_key = next(iter(_TTS_CACHE))
                     _TTS_CACHE.pop(oldest_key, None)
                 _TTS_CACHE[cache_key] = audio_bytes
+                from monitoring import monitoring_service
+                monitoring_service.record_ai_call("edge_tts", voice_name, ok=True, latency_ms=lat_ms, fallback_used=(idx > 0), module="voice")
                 return Response(content=audio_bytes, media_type="audio/mpeg", headers={"X-TTS-Cache": "MISS", "X-TTS-Voice": voice_name})
         except Exception as exc:
             last_err = exc
-            print(f"edge-tts failed with {voice_name}: {exc}")
+            lat_ms = (time.perf_counter() - t0) * 1000.0
+            from monitoring import monitoring_service
+            monitoring_service.record_ai_call("edge_tts", voice_name, ok=False, latency_ms=lat_ms, fallback_used=(idx > 0), error=str(exc), module="voice")
+            logger.warning("edge-tts failed with %s: %s", voice_name, exc)
 
     raise HTTPException(status_code=503, detail=f"Speech synthesis unavailable: {last_err}")
 
@@ -1353,6 +1395,8 @@ async def voice_transcribe(req: VoiceTranscribeRequest):
         )
 
     raw_b64 = (req.audio_base64 or "").strip()
+    if len(raw_b64) > _MAX_BASE64_BYTES:
+        raise HTTPException(status_code=413, detail="Audio payload exceeds maximum allowed size.")
     if "," in raw_b64:
         raw_b64 = raw_b64.split(",", 1)[1]
     if not raw_b64:
@@ -1377,7 +1421,7 @@ async def voice_transcribe(req: VoiceTranscribeRequest):
     elif "mpeg" in mime or "mp3" in mime:
         ext = "mp3"
 
-    client = Groq(api_key=groq_api)
+    client = _get_groq_client(groq_api)
     lang_hint = req.language if req.language in ("te", "en") else None
     domain_prompt = (
         "AgriTech farming assistant. Common terms: tomato, టమాటా, rice, వరి, cotton, పత్తి, chili, మిర్చి, "
@@ -1385,7 +1429,8 @@ async def voice_transcribe(req: VoiceTranscribeRequest):
     )
 
     async with GROQ_SEMAPHORE:
-        for model_name in ("whisper-large-v3-turbo", "whisper-large-v3"):
+        for idx, model_name in enumerate(("whisper-large-v3-turbo", "whisper-large-v3")):
+            t0 = time.perf_counter()
             try:
                 def do_transcribe():
                     bio = io.BytesIO(audio_bytes)
@@ -1402,9 +1447,12 @@ async def voice_transcribe(req: VoiceTranscribeRequest):
                     return client.audio.transcriptions.create(**kwargs)
 
                 resp = await asyncio.to_thread(do_transcribe)
+                lat_ms = (time.perf_counter() - t0) * 1000.0
                 text = (getattr(resp, "text", None) or (resp.get("text") if isinstance(resp, dict) else "") or "").strip()
                 det_lang = (getattr(resp, "language", None) or (resp.get("language") if isinstance(resp, dict) else "") or "").lower()
                 if text:
+                    from monitoring import monitoring_service
+                    monitoring_service.record_ai_call("groq_whisper", model_name, ok=True, latency_ms=lat_ms, fallback_used=(idx > 0), module="voice")
                     is_te = _detect_telugu_script(text) or det_lang.startswith("te") or det_lang == "telugu"
                     return {
                         "transcript": text,
@@ -1413,7 +1461,10 @@ async def voice_transcribe(req: VoiceTranscribeRequest):
                         "provider": f"groq-{model_name}",
                     }
             except Exception as exc:
-                print(f"Groq Whisper exception with {model_name}: {exc}")
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                from monitoring import monitoring_service
+                monitoring_service.record_ai_call("groq_whisper", model_name, ok=False, latency_ms=lat_ms, fallback_used=(idx > 0), error=str(exc), module="voice")
+                logger.warning("Groq Whisper exception with %s: %s", model_name, exc)
 
     raise HTTPException(
         status_code=503,
@@ -1536,19 +1587,23 @@ async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = H
         "Return strict JSON with `reply` and `actions`."
     )
 
-    client = Groq(api_key=groq_api)
+    client = _get_groq_client(groq_api)
 
     # Optional vision pass ONLY if user explicitly enabled screen sharing
     has_image = bool(req.screen_image_base64 and len(req.screen_image_base64) > 100)
     if has_image:
+        if len(req.screen_image_base64) > _MAX_BASE64_BYTES:
+            raise HTTPException(status_code=413, detail="Screen image payload exceeds maximum allowed size.")
+        clean_screen_b64 = req.screen_image_base64.split(",", 1)[1] if "," in req.screen_image_base64 else req.screen_image_base64
         vision_messages = messages + [{
             "role": "user",
             "content": [
                 {"type": "text", "text": text_prompt},
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{req.screen_image_base64}"}},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{clean_screen_b64}"}},
             ],
         }]
         async with GROQ_SEMAPHORE:
+            t0 = time.perf_counter()
             try:
                 def do_vision_chat():
                     return client.chat.completions.create(
@@ -1558,10 +1613,13 @@ async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = H
                         temperature=0.1,
                     )
                 resp = await asyncio.to_thread(do_vision_chat)
-                raw = (resp.choices[0].message.content or "").strip()
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                raw = (resp.choices[0].message.content or "").strip() if resp.choices else ""
                 if raw:
                     parsed = _parse_voice_agent_json(raw)
                     if parsed["reply"]:
+                        from monitoring import monitoring_service
+                        monitoring_service.record_ai_call("groq_vision", "meta-llama/llama-4-scout-17b-16e-instruct", ok=True, latency_ms=lat_ms, module="voice")
                         return {
                             "reply": parsed["reply"],
                             "actions": parsed["actions"],
@@ -1572,12 +1630,16 @@ async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = H
                             "data_sources": data_sources,
                         }
             except Exception as e:
-                print(f"Voice assist vision fallback to text: {e}")
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                from monitoring import monitoring_service
+                monitoring_service.record_ai_call("groq_vision", "meta-llama/llama-4-scout-17b-16e-instruct", ok=False, latency_ms=lat_ms, error=str(e), module="voice")
+                logger.warning("Voice assist vision fallback to text: %s", e)
 
     messages.append({"role": "user", "content": text_prompt})
     candidate_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     async with GROQ_SEMAPHORE:
-        for model_name in candidate_models:
+        for idx, model_name in enumerate(candidate_models):
+            t0 = time.perf_counter()
             try:
                 def do_voice_chat():
                     return client.chat.completions.create(
@@ -1587,10 +1649,13 @@ async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = H
                         temperature=0.1,
                     )
                 resp = await asyncio.to_thread(do_voice_chat)
-                raw = (resp.choices[0].message.content or "").strip()
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                raw = (resp.choices[0].message.content or "").strip() if resp.choices else ""
                 if raw:
                     parsed = _parse_voice_agent_json(raw)
                     if parsed["reply"]:
+                        from monitoring import monitoring_service
+                        monitoring_service.record_ai_call("groq", model_name, ok=True, latency_ms=lat_ms, fallback_used=(idx > 0), module="voice")
                         return {
                             "reply": parsed["reply"],
                             "actions": parsed["actions"],
@@ -1601,7 +1666,10 @@ async def voice_assist(req: VoiceAssistRequest, authorization: Optional[str] = H
                             "data_sources": data_sources,
                         }
             except Exception as e:
-                print(f"Voice assist exception with {model_name}: {e}")
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                from monitoring import monitoring_service
+                monitoring_service.record_ai_call("groq", model_name, ok=False, latency_ms=lat_ms, fallback_used=(idx > 0), error=str(e), module="voice")
+                logger.warning("Voice assist exception with %s: %s", model_name, e)
 
     raise HTTPException(status_code=503, detail="AI voice assistant provider is temporarily unavailable.")
 
@@ -1613,12 +1681,14 @@ class CropDiseaseRequest(BaseModel):
 async def crop_disease_scan(req: CropDiseaseRequest):
     groq_api = os.getenv("GROQ_API_KEY")
     if not groq_api:
-        raise HTTPException(status_code=500, detail="GROQ_API_KEY not configured")
-    client = Groq(api_key=groq_api)
+        raise HTTPException(status_code=503, detail="Vision disease analysis unavailable (GROQ_API_KEY not configured).")
+    if not req.imageBase64 or len(req.imageBase64) > _MAX_BASE64_BYTES:
+        raise HTTPException(status_code=413 if req.imageBase64 else 400, detail="Invalid or oversized image payload.")
+    client = _get_groq_client(groq_api)
     
     image_b64 = req.imageBase64
     if "," in image_b64:
-        image_b64 = image_b64.split(",")[1]
+        image_b64 = image_b64.split(",", 1)[1]
         
     crop_hint = req.cropType if req.cropType and req.cropType != "Auto-Detect Crop" else "Field Crop"
     
@@ -1640,8 +1710,8 @@ async def crop_disease_scan(req: CropDiseaseRequest):
     )
     
     async with GROQ_SEMAPHORE:
-        # 1. Try real Vision AI models (never invent diagnoses without inspecting the image)
-        for vision_model in ("meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3.8-27b"):
+        for idx, vision_model in enumerate(("meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3.8-27b")):
+            t0 = time.perf_counter()
             try:
                 def do_vision():
                     return client.chat.completions.create(
@@ -1659,17 +1729,38 @@ async def crop_disease_scan(req: CropDiseaseRequest):
                         response_format={"type": "json_object"}
                     )
                 resp = await asyncio.to_thread(do_vision)
-                data = json.loads(resp.choices[0].message.content)
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                raw_content = resp.choices[0].message.content if resp.choices else ""
+                data = json.loads(raw_content)
+                if not isinstance(data, dict) or not data.get("disease"):
+                    from monitoring import monitoring_service
+                    monitoring_service.record_ai_call("groq_vision", vision_model, ok=False, latency_ms=lat_ms, fallback_used=(idx > 0), malformed_response=True, error="Missing required disease field", module="crop_scanner")
+                    continue
                 if isinstance(data.get("treatment"), list):
-                    data["treatment"] = " ".join(data["treatment"])
+                    data["treatment"] = " ".join(str(x) for x in data["treatment"])
                 if isinstance(data.get("prevention"), list):
-                    data["prevention"] = " ".join(data["prevention"])
-                if isinstance(data.get("confidence"), float) and data["confidence"] <= 1.0:
-                    data["confidence"] = int(data["confidence"] * 100)
+                    data["prevention"] = " ".join(str(x) for x in data["prevention"])
+                conf = data.get("confidence")
+                if isinstance(conf, (int, float)):
+                    if 0 <= float(conf) <= 1.0:
+                        data["confidence"] = int(round(float(conf) * 100))
+                    else:
+                        data["confidence"] = max(0, min(100, int(round(float(conf)))))
+                else:
+                    data["confidence"] = 0
                 data["model"] = vision_model
+                from monitoring import monitoring_service
+                monitoring_service.record_ai_call("groq_vision", vision_model, ok=True, latency_ms=lat_ms, fallback_used=(idx > 0), module="crop_scanner")
                 return data
+            except json.JSONDecodeError as e:
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                from monitoring import monitoring_service
+                monitoring_service.record_ai_call("groq_vision", vision_model, ok=False, latency_ms=lat_ms, fallback_used=(idx > 0), malformed_response=True, error=str(e), module="crop_scanner")
             except Exception as e:
-                print(f"Vision API exception with {vision_model}: {e}")
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                from monitoring import monitoring_service
+                monitoring_service.record_ai_call("groq_vision", vision_model, ok=False, latency_ms=lat_ms, fallback_used=(idx > 0), error=str(e), module="crop_scanner")
+                logger.warning("Vision API exception with %s: %s", vision_model, e)
 
     # Honest error — never fabricate a fake disease diagnosis when vision models fail
     raise HTTPException(

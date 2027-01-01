@@ -168,39 +168,43 @@ const UnifiedProfile = () => {
         };
 
         try {
-            const authToken = localStorage.getItem("agri_token");
+            const authToken = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+            if (!authToken) {
+                toast.error("Please log in again before saving your profile.");
+                setSaving(false);
+                return;
+            }
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
             const res = await fetch(`${API_BASE}/auth/profile`, {
                 method: "PUT",
                 headers: {
                     "Content-Type": "application/json",
                     "Authorization": `Bearer ${authToken}`
                 },
-                body: JSON.stringify(updates)
+                body: JSON.stringify(updates),
+                signal: controller.signal,
             });
+            clearTimeout(timer);
 
             if (res.ok) {
                 const updatedProfile = await res.json();
                 const normalized = normalizeUserData(updatedProfile);
-                toast.success("Profile updated successfully.");
+                toast.success("Profile updated.");
                 setInitialData(normalized);
                 setFormData(normalized);
                 localStorage.setItem("agri_user", JSON.stringify(normalized));
+                localStorage.setItem("user", JSON.stringify(normalized));
                 setEditMode(false);
             } else {
-                const normalized = normalizeUserData(updates);
-                toast.success("Profile updated locally.");
-                setInitialData(normalized);
-                setFormData(normalized);
-                localStorage.setItem("agri_user", JSON.stringify(normalized));
-                setEditMode(false);
+                const errPayload = await res.json().catch(() => null);
+                toast.error(errPayload?.detail || `Could not save profile (HTTP ${res.status}).`);
             }
-        } catch (err: any) {
-            const normalized = normalizeUserData(updates);
-            toast.success("Profile saved.");
-            setInitialData(normalized);
-            setFormData(normalized);
-            localStorage.setItem("agri_user", JSON.stringify(normalized));
-            setEditMode(false);
+        } catch (err: unknown) {
+            const msg = err instanceof Error && err.name === "AbortError"
+                ? "Profile save timed out. Please retry."
+                : "Could not save profile right now. Check connectivity and retry.";
+            toast.error(msg);
         } finally {
             setSaving(false);
         }
@@ -547,7 +551,15 @@ const UnifiedProfile = () => {
                                             </div>
                                             <div className="space-y-2">
                                                 <Label>Account Created <span className="text-xs text-muted-foreground ml-2">(Read-only)</span></Label>
-                                                <Input value={new Date(formData.created_at).toLocaleDateString()} disabled className="bg-muted" />
+                                                <Input
+                                                    value={
+                                                        formData.created_at && !Number.isNaN(Date.parse(formData.created_at))
+                                                            ? new Date(formData.created_at).toLocaleDateString("en-IN")
+                                                            : "Not recorded"
+                                                    }
+                                                    disabled
+                                                    className="bg-muted"
+                                                />
                                             </div>
                                         </div>
                                     </div>

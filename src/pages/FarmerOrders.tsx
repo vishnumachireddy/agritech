@@ -37,7 +37,10 @@ const FarmerOrders = () => {
   const lastPosRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
 
   const fetchOrders = async () => {
-    if (!user) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     try {
       const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
       const headers = {

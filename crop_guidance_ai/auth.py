@@ -1,20 +1,34 @@
 import os
+import hmac
 import hashlib
+import secrets
+import uuid
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 import jwt
 import bcrypt
 
 logger = logging.getLogger("agrosmart.auth")
 
-SECRET_KEY = os.getenv("JWT_SECRET")
+_ENV = os.getenv("ENVIRONMENT", "development").strip().lower()
+_IS_PROD = _ENV == "production" or os.getenv("RENDER", "").strip().lower() == "true"
+
+SECRET_KEY = os.getenv("JWT_SECRET", "").strip()
 if not SECRET_KEY:
-    logger.warning("SECURITY ALERT: JWT_SECRET environment variable is not configured. Falling back to default secret.")
-    SECRET_KEY = "supersecret_jwt_key_123_development_only"
+    if _IS_PROD:
+        raise RuntimeError(
+            "FATAL SECURITY CONFIGURATION: JWT_SECRET environment variable must be set in production."
+        )
+    # Ephemeral cryptographically random secret for local dev/test only (never hardcoded!)
+    SECRET_KEY = secrets.token_urlsafe(48)
+    logger.warning(
+        "JWT_SECRET not set in %s environment. Generated an ephemeral runtime secret; sessions reset on restart.",
+        _ENV,
+    )
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", str(60 * 24 * 7)))
 
 LEGACY_STATIC_SALT = "agri_assist_static_salt_2026"
 
@@ -42,19 +56,20 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
             logger.error(f"Bcrypt verification error: {e}")
             return False
 
-    # Backward compatibility with legacy SHA-256 hashes
+    # Backward compatibility with legacy SHA-256 hashes (constant-time comparison)
     legacy_hash = hashlib.sha256((plain_password + LEGACY_STATIC_SALT).encode("utf-8")).hexdigest()
-    return legacy_hash == hashed_password
+    return hmac.compare_digest(legacy_hash, str(hashed_password))
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.utcnow() + expires_delta
-    else:
-        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire, "iat": datetime.utcnow()})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
+    now = datetime.now(timezone.utc)
+    expire = now + (expires_delta if expires_delta else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+    to_encode.update({
+        "exp": expire,
+        "iat": now,
+        "jti": uuid.uuid4().hex,
+    })
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 def decode_access_token(token: str) -> Optional[Dict[str, Any]]:
     try:

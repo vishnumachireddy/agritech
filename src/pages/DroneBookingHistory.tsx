@@ -205,14 +205,18 @@ const DroneBookingHistory = () => {
   const handleCancelBooking = async (bookingId: string) => {
     setCancellingId(bookingId);
     try {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
       const res = await fetch(`${API_BASE}/drone-bookings/${bookingId}/status`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ status: "CANCELLED", notes: "Cancelled by farmer" }),
       });
       if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Could not cancel booking");
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || "Could not cancel booking");
       }
       toast.success("Booking cancelled");
       await fetchBookings();

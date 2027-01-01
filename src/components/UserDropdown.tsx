@@ -24,7 +24,11 @@ const UserDropdown = () => {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="w-7 h-7 rounded-full bg-agri-orange flex items-center justify-center text-xs font-semibold text-primary-foreground">
+        <button
+          type="button"
+          aria-label="Open account menu"
+          className="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
+        >
           {initials}
         </button>
       </DropdownMenuTrigger>

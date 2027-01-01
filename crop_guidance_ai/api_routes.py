@@ -1,8 +1,10 @@
 from fastapi import APIRouter, HTTPException, Depends, Header, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
-from datetime import datetime, timedelta
+from pydantic import BaseModel, ConfigDict
+from typing import Optional, List, Dict, Any, Literal
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
+import hmac
+import re
 import uuid
 import json
 import time
@@ -10,6 +12,19 @@ import os
 import asyncio
 import secrets
 import logging
+
+_PROTECTED_PROFILE_FIELDS = frozenset({
+    "id", "role", "password", "is_email_verified", "is_deleted", "is_archived",
+    "deleted_at", "deleted_by", "created_at", "email", "_id"
+})
+_PUBLIC_FARMER_FIELDS = {
+    "_id": 0, "id": 1, "full_name": 1, "role": 1, "region": 1, "state": 1,
+    "district": 1, "primary_crop": 1, "primary_crops": 1, "secondary_crop": 1,
+    "land_area": 1, "total_land_area": 1, "total_yield": 1, "monthly_production": 1,
+    "expected_price": 1, "water_availability": 1, "farming_type": 1,
+    "harvest_cycle": 1, "farm_name": 1, "irrigation_type": 1, "soil_type": 1,
+    "years_of_experience": 1, "avatar_url": 1, "created_at": 1,
+}
 from auth import verify_password, get_password_hash, create_access_token, decode_access_token
 import database as _db_mod
 from database import db, profiles_collection, crops_collection, orders_collection, mark_mongo_offline
@@ -83,7 +98,15 @@ class RateLimiter:
         if len(self.requests[key]) >= max_requests:
             return False
         self.requests[key].append(now)
+        # Bound memory map size lazily
+        if len(self.requests) > 5000:
+            stale = [k for k, v in self.requests.items() if not v or now - v[-1] > 3600]
+            for sk in stale[:1000]:
+                self.requests.pop(sk, None)
         return True
+
+    async def check_rate_limit(self, key: str, max_requests: int, window_seconds: int) -> bool:
+        return await self.is_allowed(key, "generic", max_requests, window_seconds)
 
 rate_limiter = RateLimiter()
 
@@ -91,7 +114,9 @@ rate_limiter = RateLimiter()
 def extract_token_user(authorization: Optional[str] = Header(None)) -> Optional[dict]:
     if not authorization or not authorization.startswith("Bearer "):
         return None
-    token = authorization.split(" ")[1]
+    token = authorization.split(" ", 1)[1].strip()
+    if not token or token in ("null", "undefined"):
+        return None
     return decode_access_token(token)
 
 def require_token_user(authorization: Optional[str] = Header(None)) -> dict:
@@ -100,42 +125,169 @@ def require_token_user(authorization: Optional[str] = Header(None)) -> dict:
         raise HTTPException(status_code=401, detail="Authentication required. Please log in.")
     return user
 
-# --- Realtime WebSocket Connection Manager ---
+# --- Realtime WebSocket Connection Manager (Scoped, Bounded & Monitored) ---
+_WS_MAX_CONNECTIONS = int(os.getenv("WS_MAX_CONNECTIONS", "200"))
+_WS_PRIVATE_TABLES = frozenset({"orders", "notifications", "drone_bookings", "profiles"})
+
 class ConnectionManager:
     def __init__(self):
         self.active_connections: List[WebSocket] = []
+        self._conn_meta: Dict[WebSocket, Dict[str, Any]] = {}
 
-    async def connect(self, websocket: WebSocket):
+    def _auth_count(self) -> int:
+        return sum(1 for m in self._conn_meta.values() if m.get("user_id"))
+
+    async def connect(self, websocket: WebSocket, user: Optional[Dict[str, Any]] = None) -> bool:
+        if len(self.active_connections) >= _WS_MAX_CONNECTIONS:
+            await websocket.close(code=1013, reason="Server connection capacity reached")
+            return False
         await websocket.accept()
         self.active_connections.append(websocket)
+        self._conn_meta[websocket] = {
+            "user_id": user.get("sub") if user else None,
+            "role": user.get("role") if user else None,
+            "connected_at": time.monotonic(),
+        }
+        try:
+            from monitoring import monitoring_service
+            monitoring_service.record_ws_event(
+                "total_connects",
+                active_connections=len(self.active_connections),
+                authenticated_connections=self._auth_count(),
+            )
+        except Exception:
+            pass
+        return True
+
+    def authenticate(self, websocket: WebSocket, user: Dict[str, Any]) -> None:
+        if websocket in self._conn_meta:
+            self._conn_meta[websocket]["user_id"] = user.get("sub")
+            self._conn_meta[websocket]["role"] = user.get("role")
+            try:
+                from monitoring import monitoring_service
+                monitoring_service.record_ws_event(
+                    "auth_update",
+                    active_connections=len(self.active_connections),
+                    authenticated_connections=self._auth_count(),
+                )
+            except Exception:
+                pass
 
     def disconnect(self, websocket: WebSocket):
         if websocket in self.active_connections:
             self.active_connections.remove(websocket)
+        self._conn_meta.pop(websocket, None)
+        try:
+            from monitoring import monitoring_service
+            monitoring_service.record_ws_event(
+                "total_disconnects",
+                active_connections=len(self.active_connections),
+                authenticated_connections=self._auth_count(),
+            )
+        except Exception:
+            pass
+
+    def _can_receive(self, meta: Dict[str, Any], table: str, data: dict) -> bool:
+        if table not in _WS_PRIVATE_TABLES:
+            return True
+        user_id = meta.get("user_id")
+        role = meta.get("role")
+        if not user_id:
+            return False
+        if role == "admin":
+            return True
+        owner_ids = {
+            str(data.get(k))
+            for k in ("user_id", "farmer_id", "consumer_id", "customer_id", "provider_id")
+            if data.get(k) is not None
+        }
+        if table == "profiles":
+            return str(data.get("id")) == str(user_id)
+        # If event metadata has no owner keys (e.g., generic invalidation), send only to authenticated users
+        return True if not owner_ids else (str(user_id) in owner_ids)
 
     async def broadcast(self, table: str, event_type: str, data: dict = None):
-        message = {"table": table, "event": event_type, "data": data or {}}
+        payload_data = data or {}
+        # Strip sensitive fields before broadcasting over WebSocket
+        safe_data = {
+            k: v for k, v in payload_data.items()
+            if k not in ("password", "otp", "token", "_id", "farmer_email", "customer_email", "phone", "farmer_phone")
+        }
+        if table in _WS_PRIVATE_TABLES:
+            # Emit compact invalidation envelope only (clients re-fetch owner-scoped API data)
+            compact = {
+                k: safe_data[k]
+                for k in ("id", "booking_id", "user_id", "farmer_id", "consumer_id", "customer_id", "provider_id", "status", "soft_deleted", "deleted_at")
+                if k in safe_data
+            }
+            message = {"table": table, "event": event_type, "data": compact}
+        else:
+            message = {"table": table, "event": event_type, "data": safe_data}
+
+        sent = 0
         for connection in list(self.active_connections):
+            meta = self._conn_meta.get(connection, {})
+            if not self._can_receive(meta, table, safe_data):
+                continue
             try:
-                await connection.send_json(message)
+                await asyncio.wait_for(connection.send_json(message), timeout=2.0)
+                sent += 1
             except Exception:
                 self.disconnect(connection)
+        if sent:
+            try:
+                from monitoring import monitoring_service
+                monitoring_service.record_ws_event("messages_sent", active_connections=len(self.active_connections))
+            except Exception:
+                pass
 
 manager = ConnectionManager()
 
 @router.websocket("/ws/db-events")
 async def websocket_db_events(websocket: WebSocket):
-    await manager.connect(websocket)
+    from monitoring import monitoring_service
+    # Validate Origin header when present
+    origin = websocket.headers.get("origin")
+    if origin:
+        raw_origins = os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:5173,http://localhost:8080,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:8080,https://agritech-drab-three.vercel.app,https://smart-farming-rgm.onrender.com,https://agritech-l40h.onrender.com"
+        )
+        allowed = {o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()}
+        if origin.rstrip("/") not in allowed:
+            monitoring_service.record_ws_event("origin_rejections", detail=f"Blocked WS origin {origin}")
+            await websocket.close(code=1008, reason="Origin not allowed")
+            return
+
+    token_param = websocket.query_params.get("token")
+    initial_user = decode_access_token(token_param) if token_param else None
+    if token_param and not initial_user:
+        monitoring_service.record_ws_event("auth_rejections", detail="Invalid query JWT token")
+
+    connected = await manager.connect(websocket, initial_user)
+    if not connected:
+        return
     try:
         while True:
-            text = await websocket.receive_text()
+            text = await asyncio.wait_for(websocket.receive_text(), timeout=120.0)
+            monitoring_service.record_ws_event("messages_received")
             try:
                 msg = json.loads(text)
-                if msg.get("type") == "ping":
-                    await websocket.send_json({"type": "pong"})
+                msg_type = msg.get("type")
+                if msg_type == "ping":
+                    monitoring_service.record_ws_event("pings_received")
+                    await websocket.send_json({"type": "pong", "ts": msg.get("ts")})
+                elif msg_type == "auth" and isinstance(msg.get("token"), str):
+                    decoded = decode_access_token(msg["token"])
+                    if decoded and decoded.get("sub"):
+                        manager.authenticate(websocket, decoded)
+                        await websocket.send_json({"type": "auth_ok", "role": decoded.get("role")})
+                    else:
+                        monitoring_service.record_ws_event("auth_rejections", detail="Invalid frame JWT token")
+                        await websocket.send_json({"type": "auth_error", "message": "Invalid or expired token"})
             except Exception:
                 pass
-    except (WebSocketDisconnect, Exception):
+    except (WebSocketDisconnect, asyncio.TimeoutError, Exception):
         manager.disconnect(websocket)
 
 # --- Auth Routes ---
@@ -534,7 +686,7 @@ class RegisterRequest(BaseModel):
     email: str
     password: str
     full_name: str
-    role: str
+    role: Literal["farmer", "consumer"]
     otp: Optional[str] = None
     region: Optional[str] = ""
     phone: Optional[str] = ""
@@ -555,12 +707,16 @@ class LoginRequest(BaseModel):
     password: str
 
 class ProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: Optional[str] = None
     phone: Optional[str] = None
     phone_number: Optional[str] = None
     region: Optional[str] = None
     state: Optional[str] = None
     district: Optional[str] = None
+    mandal: Optional[str] = None
+    village: Optional[str] = None
     address: Optional[str] = None
     primary_crop: Optional[str] = None
     primary_crops: Optional[str] = None
@@ -582,9 +738,6 @@ class ProfileUpdateRequest(BaseModel):
     business_type: Optional[str] = None
     preferred_crops: Optional[str] = None
     purchase_volume_capacity: Optional[float] = None
-
-    class Config:
-        extra = "allow"
 
 class SendOtpRequest(BaseModel):
     email: str
@@ -630,7 +783,7 @@ async def dispatch_automated_order_email(order: dict, new_status: str):
 
         # Fallback to configured alert email for testing/demo orders
         if not customer_email:
-            customer_email = os.getenv("DEFAULT_ALERT_EMAIL", "239x1a3253@gprec.ac.in")
+            customer_email = os.getenv("DEFAULT_ALERT_EMAIL", "")
 
         if customer_email and "@" in customer_email:
             logger.info(f"Triggering automated order email for order {order.get('id')} -> {customer_email} ({new_status})")
@@ -672,7 +825,7 @@ async def get_interested_buyers_for_crop(crop_name: str, region: Optional[str] =
     try:
         if _db_mod.is_mongo_online:
             # 1. Query past orders / bulk_orders matching this crop
-            regex_query = {"$regex": clean_crop, "$options": "i"} if clean_crop else {"$exists": True}
+            regex_query = {"$regex": re.escape(clean_crop), "$options": "i"} if clean_crop else {"$exists": True}
             orders_cur = db.get_collection("orders").find(
                 {"crop_name": regex_query},
                 {"customer_email": 1, "consumer_id": 1, "customer_id": 1, "customer_name": 1, "_id": 0}
@@ -727,7 +880,7 @@ async def get_interested_buyers_for_crop(crop_name: str, region: Optional[str] =
                     interested.append({"email": em, "full_name": u.get("full_name", "Consumer")})
 
     if not interested:
-        alert_email = os.getenv("DEFAULT_ALERT_EMAIL", "239x1a3253@gprec.ac.in")
+        alert_email = os.getenv("DEFAULT_ALERT_EMAIL", "")
         interested.append({"email": alert_email, "full_name": "AgroSmart Procurement Partner"})
 
     return interested
@@ -752,7 +905,7 @@ async def dispatch_crop_production_events(crop: dict, event: str = "created"):
                 pass
 
         if not farmer_email:
-            farmer_email = os.getenv("DEFAULT_ALERT_EMAIL", "239x1a3253@gprec.ac.in")
+            farmer_email = os.getenv("DEFAULT_ALERT_EMAIL", "")
 
         # 1. Notify farmer of published production batch
         if farmer_email and "@" in farmer_email:
@@ -801,7 +954,7 @@ async def dispatch_crop_production_update_events(previous_crop: dict, update_dat
                 pass
 
         if not farmer_email:
-            farmer_email = os.getenv("DEFAULT_ALERT_EMAIL", "239x1a3253@gprec.ac.in")
+            farmer_email = os.getenv("DEFAULT_ALERT_EMAIL", "")
 
         old_qty = float(previous_crop.get("available_quantity", previous_crop.get("quantity", 0)))
         new_qty = float(update_data.get("available_quantity", update_data.get("quantity", old_qty)))
@@ -876,7 +1029,7 @@ async def dispatch_bulk_order_lifecycle_email(order: dict, event_type: str):
             except Exception:
                 pass
 
-        default_alert = os.getenv("DEFAULT_ALERT_EMAIL", "239x1a3253@gprec.ac.in")
+        default_alert = os.getenv("DEFAULT_ALERT_EMAIL", "")
         if not customer_email:
             customer_email = default_alert
         if not farmer_email:
@@ -905,15 +1058,23 @@ async def dispatch_bulk_order_lifecycle_email(order: dict, event_type: str):
 
 
 @router.post("/api/auth/register")
-async def register(req: RegisterRequest):
+async def register(req: RegisterRequest, request: Request):
+    from monitoring import monitoring_service
+    client_ip = request.client.host if request.client else "unknown"
+    if not await rate_limiter.is_allowed(client_ip, "register", max_requests=15, window_seconds=300):
+        raise HTTPException(status_code=429, detail="Too many registration attempts. Please try again shortly.")
+
     clean_email = req.email.strip().lower()
+    if req.role not in ("farmer", "consumer"):
+        monitoring_service.record_auth_event("register_blocked", detail=f"Rejected role {req.role}")
+        raise HTTPException(status_code=400, detail="Role must be 'farmer' or 'consumer'.")
     existing = None
     if _db_mod.is_mongo_online:
         try:
             existing = await profiles_collection.find_one({"email": clean_email})
         except Exception as e:
-            _db_mod.mark_mongo_offline()
-            print(f"MongoDB query fallback for existing user: {e}")
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB query fallback for existing user: %s", e)
 
     if not existing:
         existing = next((u for u in IN_MEMORY_USERS if u["email"].lower() == clean_email), None)
@@ -929,9 +1090,13 @@ async def register(req: RegisterRequest):
                 record = await db.get_collection("auth_otps").find_one({"email": clean_email})
             except Exception:
                 _db_mod.mark_mongo_offline()
-        if not record or str(record.get("otp")).strip() != clean_otp:
+        if not record or not hmac.compare_digest(str(record.get("otp", "")).strip(), clean_otp):
+            monitoring_service.record_auth_event("otp_failed", detail="register")
             raise HTTPException(status_code=400, detail="Invalid verification code. Please check your email.")
-        if datetime.utcnow() > record.get("expires_at", datetime.min):
+        expires_at = record.get("expires_at", datetime.min)
+        if expires_at.tzinfo is not None:
+            expires_at = expires_at.astimezone(timezone.utc).replace(tzinfo=None)
+        if datetime.utcnow() > expires_at:
             raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new OTP.")
     
     user_id = str(uuid.uuid4())
@@ -965,70 +1130,73 @@ async def register(req: RegisterRequest):
         try:
             await profiles_collection.insert_one(dict(new_user))
         except Exception as e:
-            _db_mod.mark_mongo_offline()
-            print(f"MongoDB insert warning for user profile: {e}")
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB insert warning for user profile: %s", e)
 
     user_dict = dict(new_user)
     user_dict.pop("_id", None)
     IN_MEMORY_USERS.append(user_dict)
 
     try:
-        await manager.broadcast("profiles", "INSERT")
+        await manager.broadcast("profiles", "INSERT", {"id": user_id})
     except Exception:
         pass
 
+    monitoring_service.record_auth_event("register_success", user_id=user_id)
     token = create_access_token({"sub": user_id, "role": req.role})
     safe_user = {k: v for k, v in user_dict.items() if k != "password"}
     return {"token": token, "user": safe_user}
 
-@router.post("/api/auth/login")
-async def login(req: LoginRequest):
-    clean_email = req.email.strip().lower()
+def _demo_accounts_enabled() -> bool:
+    env_flag = os.getenv("ENABLE_DEMO_ACCOUNTS")
+    if env_flag is not None:
+        return env_flag.strip().lower() in ("true", "1", "yes")
+    is_prod = os.getenv("ENVIRONMENT", "development").lower() == "production" or os.getenv("RENDER", "").lower() == "true"
+    return not is_prod
 
-    # Fast-path: Check demo users in-memory off the event loop for instant demo logins
-    demo_user = next((u for u in IN_MEMORY_USERS if u["email"].lower() == clean_email), None)
-    if demo_user and await asyncio.to_thread(verify_password, req.password, demo_user.get("password", "")):
-        token = create_access_token({"sub": demo_user["id"], "role": demo_user["role"]})
-        safe_user = {k: v for k, v in demo_user.items() if k not in ("password", "_id")}
-        return {"token": token, "user": safe_user}
+@router.post("/api/auth/login")
+async def login(req: LoginRequest, request: Request):
+    from monitoring import monitoring_service
+    client_ip = request.client.host if request.client else "unknown"
+    if not await rate_limiter.is_allowed(client_ip, "login", max_requests=25, window_seconds=300):
+        raise HTTPException(status_code=429, detail="Too many login attempts. Please wait a few minutes.")
+
+    clean_email = req.email.strip().lower()
 
     user = None
     if _db_mod.is_mongo_online:
         try:
             user = await profiles_collection.find_one({"email": clean_email})
         except Exception as e:
-            _db_mod.mark_mongo_offline()
-            print(f"MongoDB query fallback for login: {e}")
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB query fallback for login: %s", e)
 
-    if not user:
-        user = demo_user
+    # Check in-memory users only when MongoDB returned no user (or demo accounts enabled outside production)
+    if not user and (_demo_accounts_enabled() or not _db_mod.is_mongo_online):
+        user = next((u for u in IN_MEMORY_USERS if u["email"].lower() == clean_email), None)
 
     if not user or not await asyncio.to_thread(verify_password, req.password, user.get("password", "")):
+        monitoring_service.record_auth_event("login_failure")
         raise HTTPException(status_code=400, detail="Invalid credentials. Please check email and password.")
 
+    monitoring_service.record_auth_event("login_success", user_id=user["id"])
     token = create_access_token({"sub": user["id"], "role": user["role"]})
     safe_user = {k: v for k, v in user.items() if k not in ("password", "_id")}
     return {"token": token, "user": safe_user}
 
 @router.get("/api/auth/me")
-async def get_me(authorization: Optional[str] = Header(None), user_id: Optional[str] = None):
-    target_id = user_id
-    if not target_id and authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ")[1]
-        payload = decode_access_token(token)
-        if payload:
-            target_id = payload.get("sub")
-
-    if not target_id:
-        raise HTTPException(status_code=401, detail="Not authenticated")
+async def get_me(authorization: Optional[str] = Header(None)):
+    # Strictly require authenticated Bearer token (fixes unauthenticated ?user_id= IDOR)
+    payload = require_token_user(authorization)
+    target_id = payload["sub"]
 
     user = None
     if _db_mod.is_mongo_online:
         try:
             user = await profiles_collection.find_one({"id": target_id}, {"_id": 0, "password": 0})
         except Exception as e:
-            _db_mod.mark_mongo_offline()
-            print(f"MongoDB query fallback for me endpoint: {e}")
+            _db_mod.mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB query fallback for me endpoint: %s", e)
 
     if not user:
         user = next((u for u in IN_MEMORY_USERS if u["id"] == target_id), None)
@@ -1041,22 +1209,17 @@ async def get_me(authorization: Optional[str] = Header(None), user_id: Optional[
 
 @router.put("/api/auth/profile")
 async def update_profile(req: ProfileUpdateRequest, authorization: Optional[str] = Header(None)):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    
-    token = authorization.split(" ")[1]
-    payload = decode_access_token(token)
-    if not payload or "sub" not in payload:
-        raise HTTPException(status_code=401, detail="Invalid token")
-
+    payload = require_token_user(authorization)
     target_id = payload["sub"]
-    update_data = {k: v for k, v in req.dict().items() if v is not None}
+    update_data = {k: v for k, v in req.model_dump(exclude_none=True).items() if k not in _PROTECTED_PROFILE_FIELDS}
 
     if update_data:
-        try:
-            await profiles_collection.update_one({"id": target_id}, {"$set": update_data})
-        except Exception as e:
-            print(f"MongoDB update warning for profile: {e}")
+        if _db_mod.is_mongo_online:
+            try:
+                await profiles_collection.update_one({"id": target_id}, {"$set": update_data})
+            except Exception as e:
+                _db_mod.mark_mongo_offline(error=str(e))
+                logger.warning("MongoDB update warning for profile: %s", e)
 
         for u in IN_MEMORY_USERS:
             if u["id"] == target_id:
@@ -1067,7 +1230,12 @@ async def update_profile(req: ProfileUpdateRequest, authorization: Optional[str]
 # --- Email OTP Verification & Password Recovery Endpoints ---
 
 @router.post("/api/auth/send-otp")
-async def send_otp_endpoint(req: SendOtpRequest):
+async def send_otp_endpoint(req: SendOtpRequest, request: Request):
+    from monitoring import monitoring_service
+    client_ip = request.client.host if request.client else "unknown"
+    if not await rate_limiter.is_allowed(client_ip, "send_otp", max_requests=10, window_seconds=300):
+        raise HTTPException(status_code=429, detail="Too many OTP requests. Please wait before requesting another code.")
+    monitoring_service.record_auth_event("otp_sent")
     email = req.email.strip().lower()
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="A valid email address is required")
@@ -1116,7 +1284,12 @@ async def send_otp_endpoint(req: SendOtpRequest):
     }
 
 @router.post("/api/auth/verify-otp")
-async def verify_otp_endpoint(req: VerifyOtpRequest):
+async def verify_otp_endpoint(req: VerifyOtpRequest, request: Request):
+    from monitoring import monitoring_service
+    client_ip = request.client.host if request.client else "unknown"
+    if not await rate_limiter.is_allowed(client_ip, "verify_otp", max_requests=15, window_seconds=300):
+        raise HTTPException(status_code=429, detail="Too many verification attempts. Please wait before trying again.")
+
     email = req.email.strip().lower()
     otp = req.otp.strip()
 
@@ -1128,12 +1301,18 @@ async def verify_otp_endpoint(req: VerifyOtpRequest):
             pass
 
     if not record:
+        monitoring_service.record_auth_event("otp_failed", detail="missing_otp")
         raise HTTPException(status_code=400, detail="No active verification code found for this email. Please request a new OTP.")
 
-    if datetime.utcnow() > record.get("expires_at", datetime.min):
+    exp = record.get("expires_at", datetime.min)
+    if exp.tzinfo is not None:
+        exp = exp.astimezone(timezone.utc).replace(tzinfo=None)
+    if datetime.utcnow() > exp:
+        monitoring_service.record_auth_event("otp_failed", detail="expired")
         raise HTTPException(status_code=400, detail="Verification code has expired. Please request a fresh OTP.")
 
-    if record.get("otp") != otp:
+    if not hmac.compare_digest(str(record.get("otp", "")), otp):
+        monitoring_service.record_auth_event("otp_failed", detail="invalid_code")
         raise HTTPException(status_code=400, detail="Invalid verification code. Please check and try again.")
 
     record["verified"] = True
@@ -1149,11 +1328,16 @@ async def verify_otp_endpoint(req: VerifyOtpRequest):
     return {
         "success": True,
         "verified": True,
-        "message": "Email successfully verified!"
+        "message": "Email verified."
     }
 
 @router.post("/api/auth/reset-password")
-async def reset_password_endpoint(req: ResetPasswordRequest):
+async def reset_password_endpoint(req: ResetPasswordRequest, request: Request):
+    from monitoring import monitoring_service
+    client_ip = request.client.host if request.client else "unknown"
+    if not await rate_limiter.is_allowed(client_ip, "reset_password", max_requests=10, window_seconds=300):
+        raise HTTPException(status_code=429, detail="Too many password reset attempts. Please wait before trying again.")
+
     email = req.email.strip().lower()
     otp = req.otp.strip()
     new_password = req.new_password
@@ -1168,13 +1352,18 @@ async def reset_password_endpoint(req: ResetPasswordRequest):
         except Exception:
             pass
 
-    if not record or record.get("otp") != otp:
+    if not record or not hmac.compare_digest(str(record.get("otp", "")), otp):
+        monitoring_service.record_auth_event("otp_failed", detail="reset_invalid")
         raise HTTPException(status_code=400, detail="Invalid or missing OTP code for password reset")
 
-    if datetime.utcnow() > record.get("expires_at", datetime.min):
+    exp = record.get("expires_at", datetime.min)
+    if exp.tzinfo is not None:
+        exp = exp.astimezone(timezone.utc).replace(tzinfo=None)
+    if datetime.utcnow() > exp:
+        monitoring_service.record_auth_event("otp_failed", detail="reset_expired")
         raise HTTPException(status_code=400, detail="OTP has expired. Please request a fresh reset code")
 
-    hashed_pw = get_password_hash(new_password)
+    hashed_pw = await asyncio.to_thread(get_password_hash, new_password)
 
     user_found = False
     if _db_mod.is_mongo_online:
@@ -1212,7 +1401,7 @@ async def reset_password_endpoint(req: ResetPasswordRequest):
 async def call_rpc(func_name: str, request: Request):
     try:
         if func_name == "get_public_farmer_profiles":
-            cursor = profiles_collection.find(not_deleted_mongo_filter({"role": "farmer"}), {"_id": 0, "password": 0})
+            cursor = profiles_collection.find(not_deleted_mongo_filter({"role": "farmer"}), _PUBLIC_FARMER_FIELDS)
             farmers = await cursor.to_list(length=1000)
             if farmers:
                 return farmers
@@ -1229,10 +1418,10 @@ async def call_rpc(func_name: str, request: Request):
             if prices:
                 return round(sum(prices) / len(prices), 2)
     except Exception as e:
-        print(f"MongoDB RPC fallback for {func_name}: {e}")
+        logger.warning("MongoDB RPC fallback for %s: %s", func_name, e)
 
     if func_name == "get_public_farmer_profiles":
-        return [{k: v for k, v in u.items() if k not in ("password", "_id")} for u in IN_MEMORY_USERS if u.get("role") == "farmer" and is_active_record(u)]
+        return [{k: v for k, v in u.items() if k in _PUBLIC_FARMER_FIELDS and k != "_id"} for u in IN_MEMORY_USERS if u.get("role") == "farmer" and is_active_record(u)]
     if func_name in ("count_farmers", "count_farmers_rpc"):
         return len([u for u in IN_MEMORY_USERS if u.get("role") == "farmer" and is_active_record(u)])
     if func_name == "count_consumers":
@@ -1608,6 +1797,11 @@ async def run_controlled_purge(req: PurgeRunRequest, authorization: Optional[str
             status_code=400,
             detail="A verified pre-purge backup_id is required before permanent deletion is permitted.",
         )
+    if ARCHIVE_BACKUPS[req.backup_id].get("collection") != req.table:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Backup '{req.backup_id}' does not belong to collection '{req.table}'.",
+        )
 
     purged_ids = [str(r.get("id")) for r in eligible if r.get("id")]
     if purged_ids:
@@ -1690,15 +1884,23 @@ async def get_records(table: str, request: Request):
         if cached is not None:
             return cached
 
+    # Private tables strictly require authentication
+    _PRIVATE_READ_TABLES = {"orders", "notifications", "drone_bookings"}
+    if table in _PRIVATE_READ_TABLES and not auth_user:
+        raise HTTPException(status_code=401, detail=f"Authentication required to access '{table}'.")
+
     results = []
     projection = {"_id": 0}
     if table == "profiles":
-        # Never leak passwords through profiles API!
-        projection["password"] = 0
+        # Never leak passwords; restrict PII to authenticated owner/admin
+        if auth_user and auth_user.get("role") == "admin":
+            projection["password"] = 0
+        else:
+            projection = dict(_PUBLIC_FARMER_FIELDS)
 
     # Strict owner scoping when authenticated on private collections
     private_scoped_user_id = None
-    if auth_user and auth_user.get("role") in ("farmer", "consumer") and table in ("orders", "notifications", "drone_bookings"):
+    if auth_user and auth_user.get("role") in ("farmer", "consumer") and table in _PRIVATE_READ_TABLES:
         private_scoped_user_id = auth_user.get("sub")
 
     mongo_succeeded = False
@@ -1707,7 +1909,7 @@ async def get_records(table: str, request: Request):
             collection = db.get_collection(table)
             base_filter: Dict[str, Any] = {}
             for k, v in query_params.items():
-                if k not in ("select", "order", "limit", "include_deleted"):
+                if k not in ("select", "order", "limit", "include_deleted") and not k.startswith("$"):
                     if k in ("consumer_id", "customer_id"):
                         base_filter["$or"] = [{"consumer_id": v}, {"customer_id": v}]
                     elif "," in v:
@@ -1736,7 +1938,7 @@ async def get_records(table: str, request: Request):
 
             if "limit" in query_params:
                 try:
-                    limit = int(query_params["limit"])
+                    limit = max(1, min(1000, int(query_params["limit"])))
                     cursor = cursor.limit(limit)
                 except Exception:
                     pass
@@ -1744,8 +1946,8 @@ async def get_records(table: str, request: Request):
             results = await cursor.to_list(length=1000)
             mongo_succeeded = True
         except Exception as e:
-            mark_mongo_offline()
-            print(f"MongoDB get_records fallback for table {table}: {e}")
+            mark_mongo_offline(error=str(e))
+            logger.warning("MongoDB get_records fallback for table %s: %s", table, e)
 
     # Only fall back to in-memory seed tables when MongoDB is offline/failed (never return deleted records or leak across users)
     if not mongo_succeeded and not results and table in IN_MEMORY_TABLES:
@@ -1766,7 +1968,7 @@ async def get_records(table: str, request: Request):
                         continue
             match = True
             for k, v in query_params.items():
-                if k not in ("select", "order", "limit", "include_deleted"):
+                if k not in ("select", "order", "limit", "include_deleted") and not k.startswith("$"):
                     if k in ("consumer_id", "customer_id"):
                         if str(r.get("consumer_id")) != str(v) and str(r.get("customer_id")) != str(v):
                             match = False
@@ -1775,7 +1977,10 @@ async def get_records(table: str, request: Request):
                         match = False
                         break
             if match:
-                clean_r = {k: v for k, v in r.items() if k not in ("_id", "password")}
+                if table == "profiles" and not (auth_user and auth_user.get("role") == "admin"):
+                    clean_r = {k: v for k, v in r.items() if k in _PUBLIC_FARMER_FIELDS and k != "_id"}
+                else:
+                    clean_r = {k: v for k, v in r.items() if k not in ("_id", "password")}
                 filtered.append(clean_r)
         results = filtered
 
@@ -1786,7 +1991,7 @@ async def get_records(table: str, request: Request):
 
     return results
 
-ALLOWED_ORDER_STATUSES = {"pending", "accepted", "packed", "out_for_delivery", "delivered", "rejected", "cancelled"}
+ALLOWED_ORDER_STATUSES = {"pending", "confirmed", "accepted", "packed", "shipped", "out_for_delivery", "delivered", "rejected", "cancelled"}
 
 @router.post("/api/{table}")
 async def create_record(table: str, request: Request):
@@ -1794,6 +1999,7 @@ async def create_record(table: str, request: Request):
         raise HTTPException(status_code=400, detail=f"Access to collection '{table}' is not permitted.")
     if table == "profiles":
         raise HTTPException(status_code=403, detail="Direct creation of user profiles is not permitted. Use /api/auth/register.")
+    auth_user = require_token_user(request.headers.get("Authorization"))
 
     data = await request.json()
     if not isinstance(data, dict):
@@ -1973,19 +2179,19 @@ async def update_record(table: str, request: Request):
         raise HTTPException(status_code=400, detail=f"Access to collection '{table}' is not permitted.")
 
     query_params = dict(request.query_params)
+    auth_user = require_token_user(request.headers.get("Authorization"))
     data = await request.json()
     
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Invalid JSON update payload")
 
-    # IDOR Check for user profiles
+    # IDOR & mass-assignment protection for user profiles
     if table == "profiles":
-        auth_user = extract_token_user(request.headers.get("Authorization"))
         target_id = query_params.get("id")
-        if not auth_user:
-            raise HTTPException(status_code=401, detail="Authentication required to modify profiles.")
-        if target_id and auth_user.get("sub") != target_id:
-            raise HTTPException(status_code=403, detail="Unauthorized: Cannot modify another user's profile.")
+        if auth_user.get("role") != "admin":
+            if not target_id or auth_user.get("sub") != target_id:
+                raise HTTPException(status_code=403, detail="Unauthorized: Cannot modify another user's profile.")
+        data = {k: v for k, v in data.items() if k not in _PROTECTED_PROFILE_FIELDS}
 
     # 1. Status Validation for Orders
     if table == "orders" and "status" in data:
@@ -2272,9 +2478,9 @@ async def delete_record(table: str, request: Request):
 
     query_params = dict(request.query_params)
     reason = query_params.pop("reason", "Soft deleted via API")
-    auth_user = extract_token_user(request.headers.get("Authorization"))
-    actor_id = (auth_user or {}).get("sub") or "system"
-    actor_role = (auth_user or {}).get("role") or "system"
+    auth_user = require_token_user(request.headers.get("Authorization"))
+    actor_id = auth_user["sub"]
+    actor_role = auth_user.get("role") or "user"
 
     affected_ids: List[str] = []
     if query_params:

@@ -52,10 +52,14 @@ const NotificationDropdown = () => {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="p-2 rounded-lg hover:bg-muted text-muted-foreground relative">
-          <Bell className="w-4 h-4" />
+        <button
+          type="button"
+          aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
+          className="h-9 w-9 rounded-lg hover:bg-muted text-muted-foreground relative flex items-center justify-center transition-colors"
+        >
+          <Bell className="w-4 h-4" strokeWidth={1.5} />
           {unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center px-1">
+            <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 rounded-full bg-destructive text-destructive-foreground text-[11px] font-medium flex items-center justify-center px-1 tabular-nums">
               {unreadCount}
             </span>
           )}

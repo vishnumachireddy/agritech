@@ -145,9 +145,16 @@ const Weather = () => {
         advisory: alertOpts.advisory,
       };
 
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      if (!token) {
+        return;
+      }
       const res = await fetch(`${API_BASE}/weather/alert-email`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(payload),
       });
 

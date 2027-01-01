@@ -543,7 +543,7 @@ const CropScanner = () => {
           <canvas ref={canvasRef} className="hidden" />
 
           {/* Camera Capture Modal */}
-          <Dialog open={isCameraOpen} onOpenChange={setIsCameraOpen}>
+          <Dialog open={isCameraOpen} onOpenChange={(open) => { if (!open) closeCamera(); else setIsCameraOpen(true); }}>
             <DialogContent className="sm:max-w-xl p-0 overflow-hidden bg-black border-none" aria-describedby="camera-feed-desc">
               <DialogHeader className="sr-only">
                 <DialogTitle>Camera View</DialogTitle>

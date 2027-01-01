@@ -246,6 +246,8 @@ const Traceability = () => {
                       <iframe
                         title="Farm Location"
                         width="100%"
+                        sandbox="allow-scripts allow-same-origin"
+                        referrerPolicy="no-referrer"
                         className="w-full h-[220px] sm:h-[300px]"
                         style={{ border: 0 }}
                         loading="lazy"

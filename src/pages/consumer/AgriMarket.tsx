@@ -111,10 +111,11 @@ const AgriMarket = () => {
     setOrdering(true);
     const totalPrice = qty * orderItem.expected_price;
 
+    const resolvedCropId = (orderItem as { id?: string; crop_id?: string }).crop_id || (orderItem as { id?: string }).id || undefined;
     const { error } = await supabase.from("orders").insert({
       consumer_id: user.id,
       farmer_id: orderItem.farmer_id,
-      crop_id: orderItem.farmer_id, // placeholder
+      ...(resolvedCropId ? { crop_id: resolvedCropId } : {}),
       crop_name: orderItem.crop_name,
       quantity: qty,
       price_per_kg: orderItem.expected_price,
@@ -127,7 +128,7 @@ const AgriMarket = () => {
       toast.error("Failed to place order: " + error.message);
       return;
     }
-    toast.success(`Order placed for ${qty} kg of ${orderItem.crop_name}!`);
+    toast.success(`Order placed for ${qty} kg of ${orderItem.crop_name}.`);
     setOrderItem(null);
     setOrderQty("");
   };

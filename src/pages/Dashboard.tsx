@@ -1,20 +1,23 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { Sprout, TrendingUp, Droplets, AlertTriangle, Shield, ArrowRight, Heart, ChevronDown, IndianRupee, Package } from "lucide-react";
-import { toast } from "sonner";
+import { Sprout, Droplets, Shield, ArrowRight, ChevronDown, IndianRupee, Package, AlertTriangle } from "lucide-react";
 import { contextService } from "@/services/voice/ContextService";
 import { API_BASE } from "@/config";
 
 const Dashboard = () => {
+  const navigate = useNavigate();
   const { user } = useAuth();
-  const [stats, setStats] = useState({ totalCrops: 0, activeOrders: 0, revenue: 0, waterSaved: "0L", alerts: 0 });
+  const [stats, setStats] = useState({ totalCrops: 0, activeOrders: 0, deliveredOrders: 0, revenue: 0, waterSaved: "0L", alerts: 0 });
   const [orders, setOrders] = useState<any[]>([]);
+  const [ordersError, setOrdersError] = useState(false);
   const [farmerRegion, setFarmerRegion] = useState("Your Region");
   const [loading, setLoading] = useState(true);
   const [schemes, setSchemes] = useState<{ name: string; title?: string; desc: string }[]>([]);
   const [schemesError, setSchemesError] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
+  const [showScoreInfo, setShowScoreInfo] = useState(false);
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -34,6 +37,7 @@ const Dashboard = () => {
         if (user.secondary_crop && user.secondary_crop !== "none") cropCount += 1;
 
         let activeOrdersCount = 0;
+        let deliveredCount = 0;
         let pendingCount = 0;
         let totalRev = 0;
 
@@ -65,11 +69,13 @@ const Dashboard = () => {
           if (Array.isArray(data)) {
             setOrders(data);
             activeOrdersCount = data.filter((o: any) => o.status !== "delivered" && o.status !== "rejected" && o.status !== "cancelled").length;
+            deliveredCount = data.filter((o: any) => o.status === "delivered").length;
             pendingCount = data.filter((o: any) => o.status === "pending").length;
             totalRev = data.filter((o: any) => o.status === "delivered").reduce((sum: number, o: any) => sum + Number(o.total_price || 0), 0);
+            setOrdersError(false);
           }
-        } else if (ordersResult.status === "rejected") {
-          console.error("FastAPI orders fetch error:", ordersResult.reason);
+        } else {
+          setOrdersError(true);
         }
 
         // Load real government schemes from backend (never invent hardcoded fallback)
@@ -95,6 +101,7 @@ const Dashboard = () => {
         setStats({
           totalCrops: cropCount,
           activeOrders: activeOrdersCount,
+          deliveredOrders: deliveredCount,
           revenue: totalRev,
           waterSaved: waterLabel,
           alerts: pendingCount,
@@ -142,67 +149,85 @@ const Dashboard = () => {
   }, [loading, stats, orders, farmerRegion, schemes, notifications, user]);
 
   const statCards = [
-    { label: "Total Crops", value: loading ? "..." : String(stats.totalCrops), sub: "Your registered crops", icon: Sprout, color: "text-primary" },
-    { label: "Active Orders", value: loading ? "..." : String(stats.activeOrders), sub: stats.activeOrders > 0 ? `${stats.alerts} pending` : "No active orders", icon: Package, color: "text-agri-blue" },
-    { label: "Revenue", value: loading ? "..." : `₹${stats.revenue.toLocaleString()}`, sub: "From delivered orders", icon: IndianRupee, color: "text-agri-teal" },
-    { label: "Water Saved", value: loading ? "..." : stats.waterSaved, sub: "Based on availability", icon: Droplets, color: "text-agri-amber" },
+    { label: "Total crops", value: loading ? "..." : String(stats.totalCrops), sub: "Registered in profile", icon: Sprout },
+    { label: "Active orders", value: loading ? "..." : String(stats.activeOrders), sub: stats.activeOrders > 0 ? `${stats.alerts} pending review` : "No active orders", icon: Package },
+    { label: "Revenue", value: loading ? "..." : `₹${stats.revenue.toLocaleString("en-IN")}`, sub: `${stats.deliveredOrders} delivered order(s)`, icon: IndianRupee },
+    { label: "Water estimate", value: loading ? "..." : stats.waterSaved, sub: "By availability tier", icon: Droplets },
   ];
 
   return (
-    <div className="space-y-4 animate-fade-in">
-      {/* Hero */}
-      <div className="agri-gradient rounded-2xl p-5 sm:p-6 md:p-8 text-primary-foreground">
-        <p className="text-xs font-medium text-primary-foreground/80 mb-2">
-          Farm Overview
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-display font-semibold mb-2 tracking-tight">
-          {user?.full_name ? `${user.full_name}'s Farm` : "Farmer Dashboard"}
-        </h1>
-        <p className="text-primary-foreground/85 max-w-lg text-sm sm:text-base">
-          Monitor active crops, incoming buyer orders, expected yield, and live government schemes.
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-          <div className="flex items-center gap-2">
-            <span className="text-primary-foreground/75">Region:</span>
-            <span className="font-semibold">{farmerRegion}</span>
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="rounded-xl bg-card border border-border p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <p className="text-xs text-muted-foreground mb-1">Farm overview</p>
+            <h1 className="text-2xl sm:text-3xl font-display font-medium tracking-tight text-foreground">
+              {user?.full_name ? `${user.full_name}'s farm` : "Farmer dashboard"}
+            </h1>
+            <p className="text-sm text-muted-foreground mt-1.5 max-w-xl">
+              Track registered crops, buyer orders, delivered revenue, and active schemes.
+            </p>
           </div>
-          {user?.total_yield ? (
-            <div className="flex items-center gap-2">
-              <span className="text-primary-foreground/75">Expected yield:</span>
-              <span className="font-semibold tabular-nums">{Number(user.total_yield).toLocaleString("en-IN")} kg</span>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs sm:text-sm shrink-0">
+            <div>
+              <span className="text-muted-foreground">Region: </span>
+              <span className="font-medium text-foreground">{farmerRegion}</span>
             </div>
-          ) : null}
+            {user?.total_yield ? (
+              <div>
+                <span className="text-muted-foreground">Expected yield: </span>
+                <span className="font-medium text-foreground tabular-nums">{Number(user.total_yield).toLocaleString("en-IN")} kg</span>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
+
+      {ordersError && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+          Could not refresh order counts right now. Displayed figures may be incomplete.
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {statCards.map((s) => (
-          <div key={s.label} className="bg-card rounded-xl p-5 card-shadow border border-border">
+          <div key={s.label} className="bg-card rounded-xl p-5 border border-border">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{s.label}</span>
-              <s.icon className={`w-5 h-5 ${s.color}`} />
+              <span className="text-xs text-muted-foreground">{s.label}</span>
+              <s.icon className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
             </div>
-            <p className="text-2xl font-display font-bold text-foreground">{s.value}</p>
+            <p className="text-2xl font-display font-medium tabular-nums text-foreground">{s.value}</p>
             <p className="text-xs text-muted-foreground mt-1">{s.sub}</p>
           </div>
         ))}
       </div>
 
       {/* Government Schemes */}
-      <div className="bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
-        <div className="flex items-center gap-3 mb-4">
-          <Shield className="w-7 h-7 sm:w-8 sm:h-8 text-primary shrink-0" />
-          <div>
-            <h2 className="font-display font-bold text-base sm:text-lg uppercase tracking-wide">Government Schemes</h2>
-            <p className="text-xs text-muted-foreground">Subsidies & Financial Aid</p>
+      <div className="bg-card rounded-xl p-5 border border-border">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5">
+            <Shield className="w-4 h-4 text-primary shrink-0" strokeWidth={1.75} />
+            <div>
+              <h2 className="font-display font-medium text-base text-foreground">Government schemes</h2>
+              <p className="text-xs text-muted-foreground">Subsidies and financial aid</p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => navigate("/farmer/govt-schemes")}
+            className="flex items-center gap-1 text-primary text-xs font-medium hover:underline shrink-0"
+          >
+            View all <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {schemes.length > 0 ? (
             schemes.map((s) => (
-              <div key={s.name} className="p-3 rounded-lg border border-border hover:border-primary/30 transition-colors">
-                <p className="font-semibold text-sm text-foreground">{s.name}</p>
+              <div key={s.name} className="p-3.5 rounded-lg border border-border hover:border-primary/40 transition-colors">
+                <p className="font-medium text-sm text-foreground">{s.name}</p>
                 <p className="text-xs text-muted-foreground mt-1">{s.desc}</p>
               </div>
             ))
@@ -214,107 +239,99 @@ const Dashboard = () => {
             </p>
           )}
         </div>
-        <button className="mt-4 flex items-center gap-2 text-primary text-sm font-medium hover:underline">
-          View All <ArrowRight className="w-4 h-4" />
-        </button>
       </div>
 
-      {/* Bottom row */}
+      {/* Readiness & Revenue */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-        {/* Decision Score */}
-        <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
+        <div className="lg:col-span-2 bg-card rounded-xl p-5 border border-border space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h3 className="font-display font-semibold text-base">Order Readiness Score</h3>
-              <p className="text-sm text-muted-foreground mt-0.5">Status: <span className="text-primary font-medium">{stats.alerts === 0 ? "Up to date" : "Needs attention"}</span></p>
-              <span className="inline-flex items-center gap-1 mt-2 text-xs text-muted-foreground">
-                Calculated from your live orders
+              <h3 className="font-display font-medium text-base">Order readiness score</h3>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                Status: <span className="text-primary font-medium">{stats.alerts === 0 ? "Up to date" : "Needs attention"}</span>
+              </p>
+              <span className="inline-flex items-center gap-1 mt-1 text-xs text-muted-foreground">
+                Calculated from pending buyer orders
               </span>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 border-primary flex flex-col items-center justify-center shrink-0">
-                <Heart className="w-4 h-4 text-primary mb-1" />
-                <span className="text-xl sm:text-2xl font-display font-bold text-primary">
+              <div className="px-4 py-2.5 rounded-lg border border-border bg-muted/40 text-center shrink-0">
+                <span className="text-xl font-display font-medium tabular-nums text-foreground">
                   {stats.alerts === 0 ? "100%" : `${Math.max(0, 100 - stats.alerts * 10)}%`}
                 </span>
               </div>
-              <button className="px-3 py-1.5 rounded-lg border border-border text-sm text-muted-foreground hover:bg-muted h-fit">
-                WHY? <ChevronDown className="w-3 h-3 inline ml-1" />
+              <button
+                type="button"
+                onClick={() => setShowScoreInfo((v) => !v)}
+                className="px-3 py-1.5 rounded-lg border border-border text-xs text-muted-foreground hover:bg-muted transition-colors h-fit inline-flex items-center gap-1"
+              >
+                Details <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showScoreInfo ? "rotate-180" : ""}`} />
               </button>
             </div>
           </div>
+          {showScoreInfo && (
+            <p className="text-xs text-muted-foreground bg-muted/40 rounded-lg p-3 border border-border">
+              Score starts at 100% and subtracts 10 points per pending order awaiting acceptance or dispatch ({stats.alerts} pending).
+            </p>
+          )}
         </div>
 
-        {/* Revenue Card */}
-        <div className="bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
-          <p className="text-xs font-semibold text-agri-orange uppercase tracking-wider">Total Revenue</p>
-          <p className="text-2xl sm:text-3xl font-display font-bold text-primary mt-2">₹{stats.revenue.toLocaleString()}</p>
-          <p className="text-xs text-muted-foreground mt-2">From {stats.activeOrders} active + delivered orders.</p>
-          <div className="mt-4 flex items-center justify-between text-xs">
-            <span className="text-muted-foreground">Efficiency Rating</span>
-            <span className="px-2 py-0.5 bg-accent text-primary font-semibold rounded-full">
-              {stats.alerts === 0 ? "EXCELLENT" : "GOOD"}
+        <div className="bg-card rounded-xl p-5 border border-border">
+          <p className="text-xs text-muted-foreground">Delivered revenue</p>
+          <p className="text-2xl sm:text-3xl font-display font-medium tabular-nums text-foreground mt-1.5">
+            ₹{stats.revenue.toLocaleString("en-IN")}
+          </p>
+          <p className="text-xs text-muted-foreground mt-2">
+            From {stats.deliveredOrders} delivered order(s) ({stats.activeOrders} active).
+          </p>
+          <div className="mt-4 flex items-center justify-between text-xs pt-3 border-t border-border">
+            <span className="text-muted-foreground">Queue health</span>
+            <span className="font-medium text-primary">
+              {stats.alerts === 0 ? "On track" : `${stats.alerts} awaiting review`}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Decision Trace */}
+      {/* Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-        <div className="lg:col-span-2 bg-card rounded-xl p-4 sm:p-6 card-shadow border border-border">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h3 className="font-display font-semibold text-base">Farm Decision Summary</h3>
-            <span className="px-2 py-1 bg-accent text-primary text-xs font-medium rounded-full">Season Analysis</span>
-          </div>
-          <div className="flex flex-wrap gap-6 sm:gap-8 mb-4">
-            <div>
-              <p className="text-xs text-muted-foreground">Pending Load Index</p>
-              <p className="font-display font-bold text-xl">{stats.alerts > 0 ? Math.min(100, stats.alerts * 15) : 0} <span className="text-sm text-muted-foreground font-normal">/ 100</span></p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Operational Status</p>
-              <p className="text-sm font-medium text-foreground">{stats.alerts > 0 ? `${stats.alerts} order(s) awaiting review` : "All orders handled"}</p>
-            </div>
+        <div className="lg:col-span-2 bg-card rounded-xl p-5 border border-border">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h3 className="font-display font-medium text-base">Operational summary</h3>
+            <span className="text-xs text-muted-foreground">Live profile data</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { label: "Crops", value: `${stats.totalCrops} registered`, color: "bg-primary" },
-              { label: "Revenue", value: `₹${stats.revenue.toLocaleString()}`, color: "bg-agri-blue" },
-              { label: "Orders", value: `${stats.activeOrders} active`, color: stats.alerts > 0 ? "bg-agri-red" : "bg-primary" },
-              { label: "Region", value: farmerRegion, color: "bg-primary" },
+              { label: "Crops", value: `${stats.totalCrops} registered` },
+              { label: "Revenue", value: `₹${stats.revenue.toLocaleString("en-IN")}` },
+              { label: "Orders", value: `${stats.activeOrders} active` },
+              { label: "Region", value: farmerRegion },
             ].map((item) => (
-              <div key={item.label} className="text-center p-2 rounded-lg bg-muted/30">
-                <div className={`w-5 h-5 rounded-full ${item.color} mx-auto mb-1`} />
-                <p className="text-[10px] uppercase text-muted-foreground tracking-wider">{item.label}</p>
-                <p className="text-xs font-semibold text-foreground truncate">{item.value}</p>
+              <div key={item.label} className="p-3 rounded-lg bg-muted/40 border border-border/60">
+                <p className="text-xs text-muted-foreground">{item.label}</p>
+                <p className="text-sm font-medium text-foreground tabular-nums truncate mt-0.5">{item.value}</p>
               </div>
             ))}
           </div>
-          <div className="mt-4 p-3 bg-accent/50 rounded-lg">
-            <p className="text-xs font-semibold text-agri-orange">Insights</p>
-            <p className="text-xs text-muted-foreground">Your decisions are based on real-time data from your farm profile and orders.</p>
-          </div>
         </div>
 
-        <div className="bg-card rounded-xl p-6 card-shadow border border-border space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-accent flex items-center justify-center">
-              <Shield className="w-5 h-5 text-primary" />
-            </div>
-            <div>
-              <p className="text-xs uppercase text-muted-foreground tracking-wider">Crop Failure Early-Warning</p>
-              <p className="font-display font-bold text-lg">{stats.alerts > 2 ? "Medium Risk" : "Low Risk"}</p>
-            </div>
+        <div className="bg-card rounded-xl p-5 border border-border flex flex-col justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Order backlog risk</p>
+            <p className="font-display font-medium text-lg">{stats.alerts > 2 ? "Elevated" : "Low"}</p>
           </div>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-xs text-muted-foreground leading-relaxed">
             {stats.alerts > 2
-              ? "You have multiple pending orders. Review them promptly."
-              : "Stable conditions. Keep monitoring your orders."}
+              ? `${stats.alerts} buyer orders are pending review in Farmer orders.`
+              : "Order queue is manageable. Open Farmer orders to manage dispatches."}
           </p>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground">Confidence: {stats.alerts === 0 ? "85%" : "70%"}</span>
-            <span className="text-primary font-semibold">Live Data</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => navigate("/farmer/orders")}
+            className="text-xs font-medium text-primary hover:underline self-start"
+          >
+            Open orders
+          </button>
         </div>
       </div>
     </div>

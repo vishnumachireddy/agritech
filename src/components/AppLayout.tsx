@@ -1,7 +1,7 @@
 import { ReactNode, useState, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import AppSidebar from "./AppSidebar";
-import { Globe, Moon, Sun, Menu } from "lucide-react";
+import { Globe, Moon, Sun, Menu, Leaf } from "lucide-react";
 import { useTheme } from "@/hooks/useTheme";
 import { useLanguage } from "@/hooks/useLanguage";
 import NotificationDropdown from "./NotificationDropdown";
@@ -34,32 +34,32 @@ const AppLayout = ({ children }: { children: ReactNode }) => {
             <Menu className="w-5 h-5 text-foreground" />
           </button>
 
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-full agri-gradient flex items-center justify-center shrink-0">
-              <span className="text-sm font-bold text-primary-foreground">A</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
+              <Leaf className="w-4 h-4" strokeWidth={1.75} />
             </div>
             <div className="truncate">
-              <h1 className="text-sm font-display font-bold text-foreground leading-none truncate">AgriAssist</h1>
-              <p className="text-[10px] text-muted-foreground truncate hidden xs:block">Smart Farming</p>
+              <h1 className="text-sm font-display font-semibold text-foreground leading-none truncate">AgroSmart AI</h1>
+              <p className="text-[11px] text-muted-foreground truncate hidden sm:block">Farmer workspace</p>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          {/* Language Toggle with adaptive sizing */}
           <button 
             type="button"
             onClick={toggleLanguage} 
-            className="flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-full border border-border bg-muted/60 hover:bg-muted text-xs font-medium transition-all shadow-2xs h-8 sm:h-9"
+            aria-label="Switch language between English and Telugu"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-border bg-muted/60 hover:bg-muted text-xs font-medium transition-colors h-8 sm:h-9"
             title="Switch Language / భాష మార్చండి"
           >
-            <Globe className="w-3.5 h-3.5 text-primary shrink-0" />
+            <Globe className="w-3.5 h-3.5 text-muted-foreground shrink-0" strokeWidth={1.5} />
             <span className="hidden sm:inline">
-              <span className={language === "en" ? "font-bold text-primary" : "text-muted-foreground"}>English</span>
+              <span className={language === "en" ? "font-semibold text-foreground" : "text-muted-foreground"}>English</span>
               <span className="text-muted-foreground/40 mx-1">|</span>
-              <span className={language === "te" ? "font-bold text-primary" : "text-muted-foreground"}>తెలుగు</span>
+              <span className={language === "te" ? "font-semibold text-foreground" : "text-muted-foreground"}>తెలుగు</span>
             </span>
-            <span className="sm:hidden font-semibold text-[11px] text-primary">
+            <span className="sm:hidden font-medium text-[11px] text-foreground">
               {language === "en" ? "EN" : "తె"}
             </span>
           </button>
@@ -83,13 +83,13 @@ const AppLayout = ({ children }: { children: ReactNode }) => {
       <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
         <SheetContent side="left" className="w-[280px] sm:w-[320px] p-4 flex flex-col z-50">
           <SheetHeader className="pb-3 border-b border-border text-left">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full agri-gradient flex items-center justify-center shrink-0">
-                <span className="text-sm font-bold text-primary-foreground">A</span>
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
+                <Leaf className="w-4 h-4" strokeWidth={1.75} />
               </div>
               <div>
-                <SheetTitle className="text-base font-display font-bold text-foreground leading-tight">AgriAssist</SheetTitle>
-                <p className="text-[11px] text-muted-foreground">Smart Farming Portal</p>
+                <SheetTitle className="text-base font-display font-semibold text-foreground leading-tight">AgroSmart AI</SheetTitle>
+                <p className="text-[11px] text-muted-foreground">Farmer workspace</p>
               </div>
             </div>
           </SheetHeader>
@@ -102,7 +102,7 @@ const AppLayout = ({ children }: { children: ReactNode }) => {
       {/* Main Body with persistent sticky desktop sidebar */}
       <div className="flex flex-1 min-w-0 items-stretch">
         <AppSidebar />
-        <main className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 lg:p-5">
+        <main className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 lg:p-5 pb-20">
           {children}
         </main>
       </div>

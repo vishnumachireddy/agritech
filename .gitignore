@@ -43,4 +43,10 @@ supabase/functions/.env
 # Load testing & benchmarks
 crop_guidance_ai/locust_*.csv
 
+# Generated E2E screenshots & test reports
+tests/e2e/screenshots/
+tests/e2e/latest_results.json
+.pytest_cache/
+
+
 

@@ -101,20 +101,24 @@ const ProviderBookings = () => {
   const handleUpdateStatus = async (bookingId: string, newStatus: string, notes?: string) => {
     setUpdatingId(bookingId);
     try {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
       const res = await fetch(`${API_BASE}/drone-bookings/${bookingId}/status`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ status: newStatus, ...(notes?.trim() ? { notes: notes.trim() } : {}) })
       });
 
       if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Failed to update booking status");
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || "Failed to update booking status");
       }
 
       setRejectingId(null);
       setRejectionNotes("");
-      toast.success(`Booking status updated to ${newStatus}. Live WebSocket update sent to farmer!`);
+      toast.success(`Booking status updated to ${newStatus}.`);
       fetchProviderBookings();
     } catch (err: any) {
       toast.error(err.message || "Status update failed");

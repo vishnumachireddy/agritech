@@ -207,12 +207,13 @@ const LiveTrackingMap = ({ orderId, consumerLat, consumerLng, initialFarmerLat, 
     return () => clearInterval(timer);
   }, [etaSeconds !== null]);
 
-  // Calculate delivery progress (distance-based)
+  // Calculate delivery progress (clamped inversely over a 20km baseline estimate)
   const getProgressPercent = (): number => {
     if (!routeInfo) return 0;
-    // Rough: assume max 20km delivery, calculate remaining percentage
-    const totalEstimate = Math.max(routeInfo.distance, 1000);
-    return Math.min(95, Math.max(5, ((totalEstimate - routeInfo.distance) / totalEstimate) * 100 + 30));
+    const baselineMeters = 20000;
+    if (routeInfo.distance <= 50) return 99;
+    const ratio = 1 - Math.min(1, routeInfo.distance / baselineMeters);
+    return Math.round(Math.min(95, Math.max(5, ratio * 100)));
   };
 
   const formatEta = (seconds: number): string => {

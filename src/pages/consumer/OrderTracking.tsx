@@ -189,18 +189,21 @@ const OrderTracking = () => {
       )
       .subscribe();
 
-    // 3. Polling fallback every 4 seconds while order is in flight
-    const interval = setInterval(() => {
-      fetchOrder();
-    }, 4000);
+    // 3. Poll every 4 seconds only while order is actively in flight
+    const terminalStatuses = new Set(["delivered", "rejected", "cancelled"]);
+    const interval = order && terminalStatuses.has(order.status)
+      ? null
+      : setInterval(() => {
+          fetchOrder();
+        }, 4000);
 
     return () => {
       window.removeEventListener("supabase_db_change", handleDbChange);
       supabase.removeChannel(orderChannel);
       supabase.removeChannel(trackChannel);
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
     };
-  }, [orderId, user]);
+  }, [orderId, user, order?.status]);
 
   if (loading) {
     return (
@@ -287,69 +290,55 @@ const OrderTracking = () => {
       {/* Pending Guidance Box */}
       {order.status === "pending" && (
         <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
-              ⏳ Awaiting Farmer Acceptance
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-amber-800 dark:text-amber-300">
+              Awaiting farmer acceptance
             </span>
-            <Badge variant="outline" className="text-[10px] bg-amber-500/20 border-amber-500/40 text-amber-700 dark:text-amber-300">
-              Farmer Action Required
+            <Badge variant="outline" className="text-[11px] bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300">
+              Pending review
             </Badge>
           </div>
           <p className="text-muted-foreground leading-relaxed">
-            Your order has been placed with farmer <strong>{order.farmer_name}</strong>. The farmer must review and accept it from the <strong>Farmer Portal (/farmer/orders)</strong>.
+            Your order has been submitted to <strong className="text-foreground">{order.farmer_name}</strong>. Tracking updates automatically once the farmer confirms dispatch.
           </p>
         </div>
       )}
 
-      {/* Live Simulation Controls */}
-      {order.status !== "delivered" && order.status !== "rejected" && (
-        <Card className="border-dashed border-primary/30 bg-primary/5">
+      {/* Producer Simulation Controls — strictly disabled unless explicitly enabled for local demos */}
+      {import.meta.env.VITE_ENABLE_DEMO_CONTROLS === "true" &&
+        order.status !== "delivered" &&
+        order.status !== "rejected" && (
+        <Card className="border-dashed border-border bg-muted/30">
           <CardHeader className="py-3 px-4 pb-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-primary">
-                🧪 Quick Demo Controls (Producer Actions)
+              <span className="text-xs font-medium text-foreground">
+                Demo producer controls
               </span>
               <span className="text-[11px] text-muted-foreground">
-                Simulate farmer lifecycle actions in 1-click
+                Local testing only
               </span>
             </div>
           </CardHeader>
           <CardContent className="px-4 pb-3">
             <div className="flex flex-wrap gap-2">
               {order.status === "pending" && (
-                <Button
-                  size="sm"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-xs"
-                  onClick={() => simulateStatusUpdate("accepted")}
-                >
-                  <CheckCircle className="w-3.5 h-3.5" /> Accept Order (Simulate Farmer)
+                <Button size="sm" variant="outline" className="gap-1.5 text-xs" onClick={() => simulateStatusUpdate("accepted")}>
+                  <CheckCircle className="w-3.5 h-3.5" /> Accept order
                 </Button>
               )}
               {order.status === "accepted" && (
-                <Button
-                  size="sm"
-                  className="bg-blue-600 hover:bg-blue-700 text-white gap-1 text-xs"
-                  onClick={() => simulateStatusUpdate("packed")}
-                >
-                  <Box className="w-3.5 h-3.5" /> Mark Packed
+                <Button size="sm" variant="outline" className="gap-1.5 text-xs" onClick={() => simulateStatusUpdate("packed")}>
+                  <Box className="w-3.5 h-3.5" /> Mark packed
                 </Button>
               )}
               {order.status === "packed" && (
-                <Button
-                  size="sm"
-                  className="bg-purple-600 hover:bg-purple-700 text-white gap-1 text-xs"
-                  onClick={() => simulateStatusUpdate("out_for_delivery")}
-                >
-                  <Truck className="w-3.5 h-3.5" /> Start Delivery Dispatch
+                <Button size="sm" variant="outline" className="gap-1.5 text-xs" onClick={() => simulateStatusUpdate("out_for_delivery")}>
+                  <Truck className="w-3.5 h-3.5" /> Start delivery
                 </Button>
               )}
               {order.status === "out_for_delivery" && (
-                <Button
-                  size="sm"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-xs"
-                  onClick={() => simulateStatusUpdate("delivered")}
-                >
-                  <CheckCircle className="w-3.5 h-3.5" /> Mark Order Delivered
+                <Button size="sm" variant="outline" className="gap-1.5 text-xs" onClick={() => simulateStatusUpdate("delivered")}>
+                  <CheckCircle className="w-3.5 h-3.5" /> Mark delivered
                 </Button>
               )}
             </div>

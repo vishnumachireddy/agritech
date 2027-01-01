@@ -232,9 +232,13 @@ def not_deleted_mongo_filter(base: Optional[Dict[str, Any]] = None) -> Dict[str,
         return clause
     if "$and" in base:
         return {**base, "$and": [*base["$and"], clause]}
-    # Avoid overwriting callers that already passed is_deleted explicitly
+    # Avoid overwriting callers that already passed is_deleted explicitly,
+    # while still excluding archived records unless explicitly requested.
     if "is_deleted" in base:
-        return dict(base)
+        merged = dict(base)
+        if "is_archived" not in merged:
+            merged["is_archived"] = {"$ne": True}
+        return merged
     return {"$and": [base, clause]}
 
 
@@ -351,9 +355,9 @@ def is_record_inactive_for_archive(
         return False, f"Active within {threshold_days} days"
 
     # For transactional records, require terminal status unless already soft-deleted
-    allowed_statuses = policy.get("archive_statuses") or []
+    allowed_statuses = {str(s).strip().lower() for s in (policy.get("archive_statuses") or [])}
     if allowed_statuses and not record.get("is_deleted"):
-        rec_status = str(record.get("status") or record.get("production_status") or "").strip()
+        rec_status = str(record.get("status") or record.get("production_status") or "").strip().lower()
         if rec_status not in allowed_statuses:
             return False, f"Status '{rec_status or 'unknown'}' is not terminal/archivable"
 

@@ -2,6 +2,9 @@ import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import "./index.css";
 import ErrorBoundary from "@/components/ErrorBoundary";
+import { initMonitoring } from "@/lib/monitoring";
+
+initMonitoring();
 
 // Safeguard React 18 DOM reconciliation against Google Translate & browser extension mutations
 if (typeof Node === "function" && Node.prototype) {

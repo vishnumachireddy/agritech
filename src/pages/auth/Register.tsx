@@ -191,11 +191,11 @@ const Register = () => {
     <div className="min-h-screen flex items-center justify-center bg-background px-3 py-6 sm:px-4 sm:py-8">
       <Card className="w-full max-w-lg shadow-md border-border">
         <CardHeader className="text-center px-4 sm:px-6 pb-4">
-          <div className="mx-auto w-12 h-12 rounded-full agri-gradient flex items-center justify-center mb-2">
-            <span className="text-lg font-bold text-primary-foreground">A</span>
+          <div className="mx-auto w-10 h-10 rounded-lg bg-primary flex items-center justify-center mb-3">
+            <span className="text-base font-semibold text-primary-foreground">A</span>
           </div>
-          <CardTitle className="font-display text-xl sm:text-2xl">Create Account</CardTitle>
-          <CardDescription className="text-xs sm:text-sm">Join AgriAssist as a farmer or consumer</CardDescription>
+          <CardTitle className="font-display text-xl font-semibold">Create account</CardTitle>
+          <CardDescription className="text-xs sm:text-sm">Register with AgroSmart AI as a farmer or consumer</CardDescription>
         </CardHeader>
         <CardContent className="px-4 sm:px-6">
           <form onSubmit={handleInitiateRegister} className="space-y-4">

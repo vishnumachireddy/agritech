@@ -2,12 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, agrosmart_monitoring_system]
   pull_request:
     branches: [main]
 
 jobs:
-  frontend-build:
+  frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,14 +16,28 @@ jobs:
           node-version: "20"
           cache: "npm"
       - run: npm ci
-      - run: npm run build
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+      - name: Lint report (non-blocking until baseline debt cleared)
+        continue-on-error: true
+        run: npm run lint
 
-  backend-syntax:
+  backend:
     runs-on: ubuntu-latest
+    env:
+      ENVIRONMENT: test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Check Python syntax
+      - name: Install backend dependencies
+        run: pip install -r crop_guidance_ai/requirements.txt pytest
+      - name: Syntax check
         run: python -m compileall -q crop_guidance_ai/
+      - name: Backend API & security test suite
+        run: python -m pytest crop_guidance_ai/tests -v --tb=short

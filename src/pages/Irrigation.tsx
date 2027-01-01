@@ -16,7 +16,10 @@ const Irrigation = () => {
 
   useEffect(() => {
     const fetchData = async () => {
-      if (!user) return;
+      if (!user) {
+        setLoading(false);
+        return;
+      }
 
       // Get farmer water availability
       const { data: fd } = await supabase.from("farmer_details")

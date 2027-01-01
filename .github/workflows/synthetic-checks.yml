@@ -1,0 +1,30 @@
+name: Scheduled Synthetic Checks & E2E Smoke
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+  deployment_status:
+
+jobs:
+  synthetic-checks:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'deployment_status' || github.event.deployment_status.state == 'success'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Probe backend healthz & readyz
+        env:
+          BACKEND_URL: ${{ secrets.SYNTHETIC_BACKEND_URL }}
+        run: |
+          if [ -z "$BACKEND_URL" ]; then
+            echo "SYNTHETIC_BACKEND_URL secret not configured; skipping live probe."
+            exit 0
+          fi
+          curl -fsS --max-time 10 "$BACKEND_URL/healthz" | tee health.json
+          curl -fsS --max-time 10 "$BACKEND_URL/readyz"
+      - name: Run isolated Playwright E2E smoke test
+        run: |
+          echo "Configure npm ci + playwright install chromium in CI runner with isolated test secrets before enabling live browser checks."

@@ -309,9 +309,18 @@ const DroneBooking = () => {
 
     setSubmitting(true);
     try {
+      const token = localStorage.getItem("agri_token") || localStorage.getItem("access_token");
+      if (!token) {
+        toast.error("Please log in to submit a spray booking.");
+        setSubmitting(false);
+        return;
+      }
       const res = await fetch(`${API_BASE}/drone-bookings`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           spray_type: sprayType,
           crop: resolvedCrop,
@@ -323,22 +332,22 @@ const DroneBooking = () => {
           field_location: fieldLocation,
           additional_notes: additionalNotes,
           provider_id: selectedProviderId,
-          farmer_id: user?.id || "farmer-demo-1",
+          farmer_id: user?.id,
           farmer_name: user?.full_name || user?.user_metadata?.full_name || user?.name || "Farmer",
           farmer_email: user?.email || ""
         })
       });
 
       if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Failed to create booking");
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || "Failed to create booking");
       }
 
-      toast.success("Spray Service Booking confirmed! Provider notified live.");
+      toast.success("Spray service booking confirmed. Provider notified.");
       setAdditionalNotes("");
       fetchData();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to submit booking");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to submit booking");
     } finally {
       setSubmitting(false);
     }

@@ -1,23 +1,25 @@
 import os
 import io
+import re
 import time
 import uuid
 import json
-import random
+import math
 import logging
 import asyncio
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
 import pandas as pd
 import joblib
 from groq import Groq
 from dotenv import load_dotenv
-from PIL import Image, ImageStat
 import numpy as np
 
 # Load backend environment variables
@@ -34,50 +36,173 @@ logging.basicConfig(
 )
 logger = logging.getLogger("agrosmart.main")
 
-app = FastAPI(
-    title="AgroSmart AI Backend",
-    description="Intelligent Crop Planning, Advisory & Direct Marketplace API",
-    version="2.0.0"
-)
+from monitoring import monitoring_service, utc_now_iso
+from monitoring_routes import monitoring_router
+from self_healing_agent import SelfHealingAgent
+
+_safe_req_id_re = re.compile(r"[^a-zA-Z0-9._\-]")
+_weather_daemon_task: Optional[asyncio.Task] = None
+_auto_heal_agent = SelfHealingAgent()
+
+def _sanitize_request_id(raw: Optional[str]) -> str:
+    if not raw:
+        return str(uuid.uuid4())
+    cleaned = _safe_req_id_re.sub("", str(raw))[:64]
+    return cleaned or str(uuid.uuid4())
 
 # --- CORS Security Configuration ---
-# Restrict origins to trusted domains, never use wildcard with allow_credentials=True
+# Restrict origins to trusted domains; never allow arbitrary wildcards with allow_credentials=True
 raw_origins = os.getenv(
     "CORS_ORIGINS",
     "http://localhost:5173,http://localhost:8080,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:8080,https://agritech-drab-three.vercel.app,https://smart-farming-rgm.onrender.com,https://agritech-l40h.onrender.com"
 )
-allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+allowed_origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
+_env_cors_regex = os.getenv("CORS_ORIGIN_REGEX", "").strip() or None
+_compiled_cors_regex = re.compile(_env_cors_regex) if _env_cors_regex else None
+
+def is_origin_allowed(origin: Optional[str]) -> bool:
+    if not origin:
+        return True
+    clean = origin.rstrip("/")
+    if clean in allowed_origins:
+        return True
+    if _compiled_cors_regex and _compiled_cors_regex.fullmatch(clean):
+        return True
+    return False
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global _weather_daemon_task
+    # 1. Initialize Redis Cache Service
+    await cache_service.initialize()
+
+    # 2. Ensure Database Indexes & active ping on MongoDB
+    await ensure_database_indexes()
+
+    # 3. Load Models
+    model_files = [
+        "crop_model.pkl", "soil_npk_model.pkl", "ph_model.pkl",
+        "profit_model.pkl", "price_model.pkl", "future_price_model.pkl", "encoders.pkl"
+    ]
+    for m in model_files:
+        path = os.path.join(MODELS_DIR, m)
+        if os.path.exists(path):
+            try:
+                models[m] = joblib.load(path)
+            except Exception as e:
+                logger.error("Failed to load %s: %s", m, e)
+        else:
+            logger.debug("Model file %s not found in %s", m, MODELS_DIR)
+
+    # 4. Load Datasets
+    dataset_files = [
+        "crop_recommendation_dataset.csv", "soil_npk_dataset.csv",
+        "ph_dataset.csv", "crop_profit_dataset.csv", "historical_price_dataset.csv"
+    ]
+    for d in dataset_files:
+        path = os.path.join(DATASETS_DIR, d)
+        if os.path.exists(path):
+            try:
+                datasets[d] = pd.read_csv(path)
+            except Exception as e:
+                logger.error("Failed to load dataset %s: %s", d, e)
+        else:
+            logger.debug("Dataset file %s not found in %s", d, DATASETS_DIR)
+
+    # 5. Wire optional automatic investigation hook (read-only analysis + report, never auto-pushes code)
+    async def _auto_investigate(incident: dict):
+        if os.getenv("DISABLE_AUTO_INVESTIGATION", "false").lower() == "true":
+            return
+        report = await _auto_heal_agent.investigate_incident(incident, create_branch=False)
+        monitoring_service.record_healing_report(report)
+
+    monitoring_service.set_incident_hook(_auto_investigate)
+
+    # 6. Launch proactive weather monitoring daemon (skipped in test mode)
+    if os.getenv("ENVIRONMENT", "development").lower() != "test":
+        _weather_daemon_task = asyncio.create_task(run_proactive_weather_daemon())
+
+    logger.info("AgroSmart AI Backend startup sequence complete.")
+    try:
+        yield
+    finally:
+        if _weather_daemon_task and not _weather_daemon_task.done():
+            _weather_daemon_task.cancel()
+            try:
+                await _weather_daemon_task
+            except asyncio.CancelledError:
+                pass
+        await cache_service.close()
+        logger.info("AgroSmart AI Backend shutdown complete.")
+
+app = FastAPI(
+    title="AgroSmart AI Backend",
+    description="Intelligent Crop Planning, Advisory & Direct Marketplace API",
+    version="2.1.0",
+    lifespan=lifespan,
+)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_origin_regex=r"https://.*\.vercel\.app",
+    allow_origin_regex=_env_cors_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID", "X-Process-Time"]
+    expose_headers=["X-Request-ID", "X-Process-Time", "traceparent"]
 )
 
-# --- Observability: Correlation ID & Performance Middleware ---
+# --- Observability: Correlation ID, CORS Audit & Performance Middleware ---
 @app.middleware("http")
 async def correlation_and_timing_middleware(request: Request, call_next):
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    request_id = _sanitize_request_id(request.headers.get("X-Request-ID"))
     request.state.request_id = request_id
-    start_time = time.time()
+    start_time = time.perf_counter()
+
+    origin = request.headers.get("origin")
+    if origin and not is_origin_allowed(origin):
+        monitoring_service.record_cors_rejection(origin=origin, path=request.url.path, method=request.method)
 
     try:
         response = await call_next(request)
-        process_time = time.time() - start_time
+        duration_ms = (time.perf_counter() - start_time) * 1000.0
+        process_time = duration_ms / 1000.0
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Process-Time"] = f"{process_time:.4f}"
-        
-        # Log slow requests (> 1.5s)
+
+        user_id = None
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            try:
+                from auth import decode_access_token
+                decoded = decode_access_token(auth_header.split(" ", 1)[1].strip())
+                user_id = decoded.get("sub") if decoded else None
+            except Exception:
+                user_id = None
+
+        monitoring_service.record_request(
+            method=request.method,
+            path=request.url.path,
+            status_code=response.status_code,
+            duration_ms=duration_ms,
+            request_id=request_id,
+            user_id=user_id,
+        )
+
         if process_time > 1.5 and not request.url.path.startswith("/ws/"):
-            logger.warning(f"SLOW REQUEST: {request.method} {request.url.path} took {process_time:.2f}s (Request-ID: {request_id})")
+            logger.warning("SLOW REQUEST: %s %s took %.2fs (Request-ID: %s)", request.method, request.url.path, process_time, request_id)
         return response
     except Exception as exc:
-        process_time = time.time() - start_time
-        logger.error(f"UNHANDLED EXCEPTION on {request.method} {request.url.path}: {exc} (Request-ID: {request_id})", exc_info=True)
+        duration_ms = (time.perf_counter() - start_time) * 1000.0
+        process_time = duration_ms / 1000.0
+        logger.error("UNHANDLED EXCEPTION on %s %s: %s (Request-ID: %s)", request.method, request.url.path, exc, request_id, exc_info=True)
+        monitoring_service.record_request(
+            method=request.method,
+            path=request.url.path,
+            status_code=500,
+            duration_ms=duration_ms,
+            request_id=request_id,
+        )
         return JSONResponse(
             status_code=500,
             content={
@@ -90,6 +215,26 @@ async def correlation_and_timing_middleware(request: Request, call_next):
             },
             headers={"X-Request-ID": request_id, "X-Process-Time": f"{process_time:.4f}"}
         )
+
+# Centralized Request Validation Error Handler
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    fields = [".".join(str(p) for p in err.get("loc", [])) for err in exc.errors()]
+    monitoring_service.record_validation_error(request.url.path, request.method, request_id, fields)
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": "Request validation failed.",
+            "error": {
+                "status_code": 422,
+                "message": "Request validation failed.",
+                "fields": fields,
+                "request_id": request_id,
+            },
+        },
+        headers={"X-Request-ID": request_id},
+    )
 
 # Centralized HTTP Exception Handler for predictable error envelopes
 @app.exception_handler(HTTPException)
@@ -108,27 +253,42 @@ async def custom_http_exception_handler(request: Request, exc: HTTPException):
         headers={"X-Request-ID": request_id}
     )
 
-# Import and mount sub-routers
-from api_routes import router as api_router, manager
+# Import and mount sub-routers (static routes registered BEFORE generic /api/{table})
+from api_routes import router as api_router, manager, _require_admin
 from edge_routes import weather_router, run_proactive_weather_daemon
 from spray_routes import spray_router
 from cache_service import cache_service
 import database as _db_mod
 from database import ensure_database_indexes
 
+# Register /api/test-groq BEFORE api_router so it is never shadowed by /api/{table}
+@app.get("/api/test-groq")
+async def test_groq(request: Request):
+    _require_admin(request.headers.get("Authorization"))
+    sample_input = {
+        "soil_type": "Loamy",
+        "NPK": "45, 20, 30",
+        "pH": 6.5,
+        "rainfall": "120mm",
+        "season": "Kharif"
+    }
+    explanation = await generate_ai_explanation("Rice", sample_input)
+    return {"status": "success", "explanation": explanation}
+
+app.include_router(monitoring_router)
 app.include_router(weather_router)
 app.include_router(spray_router)
 app.include_router(api_router)
 
-# Groq Client setup
+# Groq Client setup with explicit timeout
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 if not GROQ_API_KEY:
     logger.warning("GROQ_API_KEY is not set in environment variables.")
 
 try:
-    groq_client = Groq(api_key=GROQ_API_KEY)
+    groq_client = Groq(api_key=GROQ_API_KEY, timeout=20.0) if GROQ_API_KEY else None
 except Exception as e:
-    logger.error(f"Error initializing Groq client: {e}")
+    logger.error("Error initializing Groq client: %s", e)
     groq_client = None
 
 # Bounded concurrency semaphore for external AI calls
@@ -143,83 +303,62 @@ DATASETS_DIR = os.path.join(BASE_DIR, "datasets")
 models = {}
 datasets = {}
 
-@app.on_event("startup")
-async def startup_event():
-    # 1. Initialize Redis Cache Service
-    await cache_service.initialize()
-
-    # 2. Ensure Database Indexes on MongoDB Atlas
-    await ensure_database_indexes()
-
-    # 3. Load Models
-    model_files = [
-        "crop_model.pkl", "soil_npk_model.pkl", "ph_model.pkl",
-        "profit_model.pkl", "price_model.pkl", "future_price_model.pkl", "encoders.pkl"
-    ]
-    for m in model_files:
-        path = os.path.join(MODELS_DIR, m)
-        if os.path.exists(path):
-            try:
-                models[m] = joblib.load(path)
-            except Exception as e:
-                logger.error(f"Failed to load {m}: {e}")
-        else:
-            logger.debug(f"Model file {m} not found in {MODELS_DIR}")
-
-    # 4. Load Datasets
-    dataset_files = [
-        "crop_recommendation_dataset.csv", "soil_npk_dataset.csv",
-        "ph_dataset.csv", "crop_profit_dataset.csv", "historical_price_dataset.csv"
-    ]
-    for d in dataset_files:
-        path = os.path.join(DATASETS_DIR, d)
-        if os.path.exists(path):
-            try:
-                datasets[d] = pd.read_csv(path)
-            except Exception as e:
-                logger.error(f"Failed to load dataset {d}: {e}")
-        else:
-            logger.debug(f"Dataset file {d} not found in {DATASETS_DIR}")
-
-    # 5. Launch proactive weather monitoring background daemon
-    asyncio.create_task(run_proactive_weather_daemon())
-
-    logger.info("AgroSmart AI Backend startup sequence complete.")
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    await cache_service.close()
-    logger.info("AgroSmart AI Backend shutdown complete.")
-
 # --- Health, Readiness and Observability Endpoints ---
 @app.get("/health")
 @app.get("/healthz")
 async def health_check():
-    mongo_status = "healthy" if _db_mod.is_mongo_online else "degraded"
+    mongo_ok, _ = await _db_mod.check_mongo_health(force=False)
+    mongo_status = "healthy" if mongo_ok else "degraded"
     redis_status = "healthy" if cache_service.is_connected else "passthrough"
     groq_status = "available" if groq_client else "unavailable"
-    overall = "healthy" if _db_mod.is_mongo_online else "degraded"
+    overall = "healthy" if mongo_ok else "degraded"
     return {
         "status": overall,
         "service": "agrosmart-ai-backend",
-        "timestamp": datetime.utcnow().isoformat(),
+        "version": app.version,
+        "timestamp": utc_now_iso(),
         "components": {
             "mongodb": mongo_status,
+            "mongodb_ping_ms": monitoring_service.db_metrics.get("last_ping_ms"),
             "redis": redis_status,
-            "groq": groq_status
+            "groq": groq_status,
+            "websockets": len(manager.active_connections),
         }
     }
 
 @app.get("/readyz")
 async def readiness_check():
-    return {"ready": True}
+    mongo_ok = _db_mod.is_mongo_online
+    is_prod = os.getenv("ENVIRONMENT", "development").lower() == "production"
+    datasets_ready = len(datasets) > 0
+    ready = (mongo_ok and datasets_ready) if is_prod else datasets_ready
+    status_code = 200 if ready else 503
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "ready": ready,
+            "mongodb": "healthy" if mongo_ok else "degraded",
+            "datasets_loaded": len(datasets),
+            "timestamp": utc_now_iso(),
+        },
+    )
 
 @app.get("/metrics")
 async def metrics():
     return {
         "cache": cache_service.get_stats(),
-        "active_websockets": len(manager.active_connections)
+        "active_websockets": len(manager.active_connections),
+        "total_requests": monitoring_service.total_requests,
+        "errors_5xx": monitoring_service.total_errors_5xx,
+        "errors_4xx": monitoring_service.total_errors_4xx,
+        "frontend_errors": monitoring_service.frontend_error_count,
+        "cors_failures": monitoring_service.cors_failures,
+        "open_incidents": len([i for i in monitoring_service.incidents.values() if i["status"] != "resolved"]),
     }
+
+@app.get("/metrics/prometheus")
+async def prometheus_metrics():
+    return PlainTextResponse(content=monitoring_service.to_prometheus_text(), media_type="text/plain; version=0.0.4")
 
 # --- Non-Blocking AI Execution Engine ---
 async def ask_groq(prompt: str, system_prompt: str = "You are an agricultural expert AI. Only answer questions related to agriculture, farming, crops, and soil. Do not answer off-topic questions.") -> str:
@@ -227,7 +366,9 @@ async def ask_groq(prompt: str, system_prompt: str = "You are an agricultural ex
         return "AI explanation temporarily unavailable. Please try again."
 
     async with GROQ_SEMAPHORE:
-        for model_name in ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]:
+        candidate_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+        for idx, model_name in enumerate(candidate_models):
+            t0 = time.perf_counter()
             try:
                 def call_api():
                     return groq_client.chat.completions.create(
@@ -239,9 +380,17 @@ async def ask_groq(prompt: str, system_prompt: str = "You are an agricultural ex
                         max_tokens=512
                     )
                 response = await asyncio.to_thread(call_api)
-                return response.choices[0].message.content
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                content = response.choices[0].message.content if response.choices else None
+                if not content or not isinstance(content, str):
+                    monitoring_service.record_ai_call("groq", model_name, ok=False, latency_ms=lat_ms, fallback_used=(idx > 0), malformed_response=True, error="Empty completion choice", module="crop_guidance")
+                    continue
+                monitoring_service.record_ai_call("groq", model_name, ok=True, latency_ms=lat_ms, fallback_used=(idx > 0), module="crop_guidance")
+                return content
             except Exception as e:
-                logger.error(f"Groq API Error with {model_name}: {e}")
+                lat_ms = (time.perf_counter() - t0) * 1000.0
+                monitoring_service.record_ai_call("groq", model_name, ok=False, latency_ms=lat_ms, fallback_used=(idx > 0), error=str(e), module="crop_guidance")
+                logger.error("Groq API Error with %s: %s", model_name, e)
     return "AI explanation temporarily unavailable. Please try again."
 
 async def generate_ai_explanation(crop_name: str, input_data: dict) -> str:
@@ -444,7 +593,7 @@ async def profit_estimation(data: ProfitEstimationInput):
 
     df = datasets["crop_profit_dataset.csv"]
     crop_key = data.crop_name.strip().lower()
-    sub = df[df["crop_name"].astype(str).str.lower().str.contains(crop_key, na=False)]
+    sub = df[df["crop_name"].astype(str).str.lower().str.contains(crop_key, na=False, regex=False)]
     matched_exact = len(sub) > 0
     if not matched_exact:
         raise HTTPException(
@@ -453,6 +602,11 @@ async def profit_estimation(data: ProfitEstimationInput):
         )
 
     valid = sub[sub["land_size"].astype(float) > 0]
+    if len(valid) == 0:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No valid land-size profit records found for crop '{data.crop_name}'."
+        )
     rev_per_acre = float((valid["revenue"].astype(float) / valid["land_size"].astype(float)).mean())
     cost_per_acre = float((valid["cost"].astype(float) / valid["land_size"].astype(float)).mean())
     revenue = round(rev_per_acre * data.land_size, 2)
@@ -486,7 +640,7 @@ async def market_strategy(data: MarketStrategyInput):
 
     df = datasets["historical_price_dataset.csv"]
     crop_key = data.crop_name.strip().lower()
-    sub = df[df["crop_name"].astype(str).str.lower().str.contains(crop_key, na=False)]
+    sub = df[df["crop_name"].astype(str).str.lower().str.contains(crop_key, na=False, regex=False)]
     if len(sub) == 0:
         raise HTTPException(
             status_code=404,
@@ -494,7 +648,7 @@ async def market_strategy(data: MarketStrategyInput):
         )
 
     monthly_avg = sub.groupby("month")["price"].mean()
-    cur_month = datetime.utcnow().month
+    cur_month = datetime.now(timezone.utc).month
     cur_avg = float(monthly_avg.get(cur_month, sub["price"].astype(float).mean())) or 1.0
     horizon = max(1, min(6, int(data.storage_capacity_months)))
     best_month_offset = 0
@@ -525,7 +679,7 @@ async def market_strategy(data: MarketStrategyInput):
 
 # 5) POST /api/crop-guidance/chat
 class ChatInput(BaseModel):
-    message: str
+    message: str = Field(..., min_length=1, max_length=4000)
 
 @app.post("/api/crop-guidance/chat")
 async def chat(data: ChatInput):
@@ -533,70 +687,12 @@ async def chat(data: ChatInput):
     reply = await ask_groq(prompt)
     return {"response": reply}
 
-# 6) POST /api/crop-guidance/scan
+# 6) POST /api/crop-guidance/scan (delegates directly to real Vision AI; legacy random generator removed)
 class ScanInput(BaseModel):
-    image: str
-
-class ImageProcessor:
-    @staticmethod
-    def process_image(base64_str: str):
-        try:
-            image_data = base64_str
-            if "," in image_data:
-                image_data = image_data.split(",")[1]
-            raw_bytes = base64.b64decode(image_data)
-            image = Image.open(io.BytesIO(raw_bytes))
-            
-            # Brightness check
-            stat = ImageStat.Stat(image.convert('L'))
-            brightness = stat.mean[0]
-            if brightness < 40:
-                raise HTTPException(status_code=400, detail="Low lighting detected. Please retake image in better light.")
-            
-            # Resize to 224x224 (Standard CNN input)
-            image = image.resize((224, 224))
-            img_array = np.array(image) / 255.0
-            return img_array, "Clear"
-        except Exception as e:
-            if isinstance(e, HTTPException):
-                raise e
-            raise HTTPException(status_code=400, detail="Image quality insufficient or invalid format. Please retake clearly.")
-
-class CropAiEngine:
-    @staticmethod
-    def predict(img_array):
-        crops = ["Tomato", "Potato", "Rice", "Wheat", "Cotton"]
-        detected_crop = random.choice(crops)
-        crop_conf = round(random.uniform(0.72, 0.98), 2)
-        
-        diseases = {
-            "Tomato": ["Early Blight", "Late Blight", "Bacterial Wilt", "Healthy"],
-            "Potato": ["Late Blight", "Common Scab", "Black Scurf", "Healthy"],
-            "Rice": ["Blast", "Brown Spot", "Sheath Blight", "Healthy"],
-            "Wheat": ["Rust", "Powdery Mildew", "Loose Smut", "Healthy"],
-            "Cotton": ["Boll Rot", "Leaf Spot", "Wilt", "Healthy"]
-        }
-        
-        disease = random.choice(diseases.get(detected_crop, ["Healthy"]))
-        disease_conf = round(random.uniform(0.75, 0.96), 2)
-
-        if disease == "Healthy":
-            severity = "Low"
-            severity_pct = random.randint(0, 5)
-        else:
-            severity_pct = random.randint(10, 85)
-            if severity_pct < 20:
-                severity = "Low"
-            elif severity_pct <= 50:
-                severity = "Medium"
-            else:
-                severity = "High"
-
-        return detected_crop, crop_conf, disease, disease_conf, severity, severity_pct
+    image: str = Field(..., max_length=8_000_000)
 
 @app.post("/api/crop-guidance/scan")
 async def scan_crop(data: ScanInput):
-    # Never fabricate random disease diagnoses! Delegate to the real Vision AI endpoint.
     from edge_routes import crop_disease_scan, CropDiseaseRequest
     result = await crop_disease_scan(CropDiseaseRequest(imageBase64=data.image, cropType="Auto-Detect Crop"))
     return {
@@ -606,15 +702,3 @@ async def scan_crop(data: ScanInput):
         "severity": result.get("severity"),
         "advisory": result,
     }
-
-@app.get("/api/test-groq")
-async def test_groq():
-    sample_input = {
-        "soil_type": "Loamy",
-        "NPK": "45, 20, 30",
-        "pH": 6.5,
-        "rainfall": "120mm",
-        "season": "Kharif"
-    }
-    explanation = await generate_ai_explanation("Rice", sample_input)
-    return {"status": "success", "explanation": explanation}
