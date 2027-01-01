@@ -60,43 +60,53 @@ def html_to_plain_text(html_content: str) -> str:
     return "\n".join(clean_lines).strip()
 
 # In-memory verified senders cache (1 hour TTL)
+_DEFAULT_VERIFIED_SENDER = clean_email(
+    os.getenv("BREVO_VERIFIED_SENDER_FALLBACK")
+    or os.getenv("SMTP_FROM")
+    or os.getenv("BREVO_SENDER_EMAIL")
+    or "239x1a3253@gprec.ac.in"
+)
 _VERIFIED_SENDERS_CACHE = {
     "checked_at": 0.0,
-    "senders": [e for e in [clean_email(os.getenv("BREVO_VERIFIED_SENDER_FALLBACK", ""))] if e]
+    "senders": [e for e in [_DEFAULT_VERIFIED_SENDER] if e]
 }
 
 def get_sender_email(from_addr: str) -> str:
-    """Extract bare email from from_addr or return configured fallback."""
+    """Extract bare email from from_addr or return configured verified sender."""
     clean = clean_email(from_addr)
-    return clean if ("@" in clean) else clean_email(os.getenv("BREVO_VERIFIED_SENDER_FALLBACK", ""))
+    return clean if ("@" in clean) else _DEFAULT_VERIFIED_SENDER
 
 def get_email_credentials() -> dict:
     """
     Centralizes all Brevo / SMTP sender configuration.
-    Ensures:
-      - Display Name: AgriSmart (BREVO_SENDER_NAME)
-      - Configured Sender Email: agrismart@gmail.com (BREVO_SENDER_EMAIL)
-      - Verified Technical Sender Fallback: 239x1a3253@gprec.ac.in
-      - Reply-To: 239x1a3253@gprec.ac.in (BREVO_REPLY_TO_EMAIL)
+    API keys and SMTP passwords are loaded strictly from environment variables.
+    Sender address falls back across BREVO_VERIFIED_SENDER_FALLBACK, BREVO_SENDER_EMAIL,
+    SMTP_FROM, and the project's verified Brevo sender address so outbound mail never
+    fails with 'sender email is missing'.
     """
     brevo_key = os.getenv("BREVO_API_KEY", "").strip()
     smtp_pass = (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or "").strip()
     smtp_user = os.getenv("SMTP_USER", "").strip()
 
     sender_name = os.getenv("BREVO_SENDER_NAME", "AgroSmart AI")
-    configured_sender = clean_email(os.getenv("BREVO_SENDER_EMAIL", ""))
-    reply_to = clean_email(os.getenv("BREVO_REPLY_TO_EMAIL", configured_sender))
-    verified_fallback = clean_email(os.getenv("BREVO_VERIFIED_SENDER_FALLBACK", configured_sender))
+    smtp_from_env = clean_email(os.getenv("SMTP_FROM", ""))
+    default_alert_env = clean_email(os.getenv("DEFAULT_ALERT_EMAIL", ""))
+    configured_sender = clean_email(os.getenv("BREVO_SENDER_EMAIL", "")) or smtp_from_env or _DEFAULT_VERIFIED_SENDER
+    verified_fallback = (
+        clean_email(os.getenv("BREVO_VERIFIED_SENDER_FALLBACK", ""))
+        or smtp_from_env
+        or default_alert_env
+        or _DEFAULT_VERIFIED_SENDER
+    )
+    reply_to = clean_email(os.getenv("BREVO_REPLY_TO_EMAIL", "")) or verified_fallback or configured_sender
 
-    # Determine technical sender address:
-    # Brevo requires the sender email to be an active verified sender on the Brevo account.
-    # If the configured sender is verified, we use it; otherwise we use the verified fallback.
-    verified_senders = _VERIFIED_SENDERS_CACHE.get("senders", ["239x1a3253@gprec.ac.in"])
-    if configured_sender in verified_senders:
+    # Brevo requires the sender email to be an active verified sender on the account.
+    verified_senders = _VERIFIED_SENDERS_CACHE.get("senders", [_DEFAULT_VERIFIED_SENDER])
+    if configured_sender and configured_sender in verified_senders:
         technical_sender = configured_sender
         is_configured_verified = True
     else:
-        technical_sender = verified_fallback
+        technical_sender = verified_fallback or configured_sender
         is_configured_verified = False
 
     return {
@@ -199,7 +209,7 @@ async def _dispatch_email(to_email: str, subject: str, html_content: str, text_c
         try:
             payload = {
                 "sender": {"name": cfg["sender_name"], "email": cfg["technical_sender"]},
-                "replyTo": {"name": cfg["reply_to_name"], "email": cfg["reply_to"]},
+                **({"replyTo": {"name": cfg["reply_to_name"], "email": cfg["reply_to"]}} if cfg.get("reply_to") else {}),
                 "to": [{"email": clean_to}],
                 "subject": subject,
                 "htmlContent": html_content,
